@@ -2,6 +2,18 @@
 
 All notable changes to `win-dev-doctor` are documented in this file.
 
+## [0.4.3] - 2026-12-09
+
+### Added
+- HTTP/SSE MCP transport (`wdd mcp --transport http`), interactive TUI mode (`wdd tui`), and Windows symlinks/Developer Mode helper (`symlinks` check).
+- Entry-point plugin discovery (`win_dev_doctor.checks` entry points) in `registry.py`.
+- `readOnlyHint` and `destructiveHint` MCP tool annotations.
+- `power_plan` and `app_aliases` diagnostics checks, plus persisted Windows PATH snapshot export/compare (`#309`).
+
+### Fixed
+- Cross-platform path normalization in `app_aliases` check for Linux/macOS CI.
+- Disabled `uv` cache in `ci.yml` during GitHub Actions cache service outage.
+
 ## [0.4.2] - 2026-12-08
 
 ### Added

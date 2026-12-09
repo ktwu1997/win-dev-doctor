@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "win-dev-doctor"
-version = "0.4.2"
+version = "0.4.3"
 description = "Fast, modular CLI & MCP doctor for Windows developers — diagnose PATH, kill stuck ports, check dev config, and reclaim cache space."
 readme = "README.md"
 license = { text = "MIT" }
