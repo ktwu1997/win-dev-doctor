@@ -8,10 +8,13 @@ import subprocess
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
 
 
-def _git_config_get(key: str) -> str | None:
+def _git_config_get(key: str, type_: str | None = None) -> str | None:
+    args = ["git", "config", "--global"]
+    if type_:
+        args.append(f"--type={type_}")
     try:
         proc = subprocess.run(
-            ["git", "config", "--global", "--get", key],
+            [*args, "--get", key],
             capture_output=True,
             text=True,
             timeout=3,

@@ -16,6 +16,14 @@ from win_dev_doctor.models import Status
         ("[commit]\n gpgsign = true\n", Status.OK, "gpg.format=openpgp"),
         ("[commit]\n gpgsign = false\n", Status.INFO, "commit.gpgsign=false"),
         ("", Status.INFO, "commit.gpgsign=(not set)"),
+        # Git accepts yes/on/1 and a bare key as true, and an empty value as false.
+        ("[commit]\n gpgsign = yes\n", Status.OK, "commit.gpgsign=true"),
+        ("[commit]\n gpgsign = On\n", Status.OK, "commit.gpgsign=true"),
+        ("[commit]\n gpgsign = 1\n", Status.OK, "commit.gpgsign=true"),
+        ("[commit]\n gpgsign\n", Status.OK, "commit.gpgsign=true"),
+        ("[commit]\n gpgsign =\n", Status.INFO, "commit.gpgsign=false"),
+        ("[commit]\n gpgsign = no\n", Status.INFO, "commit.gpgsign=false"),
+        ("[commit]\n gpgsign = maybe\n", Status.INFO, "commit.gpgsign=maybe"),
     ],
 )
 def test_reports_global_signing_config(monkeypatch, tmp_path, config, status, expected):

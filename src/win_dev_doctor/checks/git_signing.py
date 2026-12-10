@@ -19,9 +19,11 @@ class GitSigningCheck(BaseCheck):
         if not shutil.which("git"):
             return CheckResult(self.id, self.name, self.category, Status.INFO, "Git is not on PATH (skipped)")
 
-        gpgsign = _git_config_get("commit.gpgsign")
+        # --type=bool normalizes every value Git treats as a boolean (yes/on/1,
+        # a bare key) to true/false; an invalid value falls back to the raw text.
+        gpgsign = _git_config_get("commit.gpgsign", type_="bool") or _git_config_get("commit.gpgsign")
         gpg_format = _git_config_get("gpg.format") or "openpgp"
-        if (gpgsign or "").lower() == "true":
+        if gpgsign == "true":
             return CheckResult(
                 self.id,
                 self.name,
