@@ -2,7 +2,7 @@
 
 > Fast, modular **CLI & MCP doctor** for Windows developers — audit `PATH`, kill stuck ports, inspect Windows dev config, reclaim gigabytes of cache space, and connect straight to **Claude Code / Cursor / Antigravity** via MCP.
 
-[![CI](https://github.com/reillywalter/win-dev-doctor/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/reillywalter/win-dev-doctor/actions/workflows/ci.yml)
+[![CI](https://github.com/reillywalter/win-dev-doctor/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/reillywalter/win-dev-doctor/actions/workflows/ci.yml)
 [![PyPI version](https://img.shields.io/pypi/v/win-dev-doctor.svg)](https://pypi.org/project/win-dev-doctor/)
 [![PyPI downloads](https://img.shields.io/pypi/dm/win-dev-doctor.svg)](https://pypi.org/project/win-dev-doctor/)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
