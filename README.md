@@ -227,6 +227,68 @@ Or if `wdd` is already installed globally (`uv tool install win-dev-doctor`):
 | `gomodcache` | disk | Location and size of the module cache reported by `go env GOMODCACHE` |
 | `defender` | performance | Windows Defender exclusions for common dev folders |
 
+## Troubleshooting / FAQ
+
+Short answers to the most common first-run problems. For anything else,
+`wdd check` already reports it — run `wdd check --only <id>` (see Built-in
+Checks above) to narrow it down.
+
+**`uvx` is not found in PowerShell**
+
+Install `uv`, then reopen the terminal so the new `PATH` takes effect:
+
+```powershell
+irm https://astral.sh/uv/install.ps1 | iex
+uvx --version
+```
+
+Verify with `wdd check --only tools` — it reports the `uv` version it finds
+on `PATH`.
+
+**PowerShell blocks scripts (`ExecutionPolicy`)**
+
+```powershell
+Get-ExecutionPolicy -List
+Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+```
+
+`CurrentUser` scope needs no admin rights and only allows scripts you
+downloaded, not ones you wrote. Reopen the terminal and retry.
+
+**Colors look broken (`TERM` / no-color output)**
+
+If the table renders with raw escape codes or unreadable colors, force plain
+output for that run:
+
+```powershell
+wdd check --no-color   # plain text, no ANSI colors
+wdd check --plain      # [WARN]-style ASCII tags, no styling
+```
+
+Both flags also work with `wdd path` and `--json`. In VS Code's terminal,
+making sure `TERM` is set (e.g. `xterm-256color`) helps too.
+
+**`MAX_PATH` / long-path crashes (`LongPathsEnabled`)**
+
+`wdd check --only long-paths` tells you whether the Win32 registry flag is
+set. If it is disabled, run once in an **Admin** PowerShell, then restart your
+terminal:
+
+```powershell
+Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name "LongPathsEnabled" -Value 1
+```
+
+**`uvx` is running a stale copy of `win-dev-doctor`**
+
+`uvx` caches the ephemeral environment. Force a fresh download:
+
+```powershell
+uvx --no-cache --from win-dev-doctor wdd check
+```
+
+If you installed with `uv tool install win-dev-doctor`, update it with
+`uv tool upgrade win-dev-doctor` instead.
+
 ## Contributing Quickstart
 
 ```powershell
