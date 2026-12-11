@@ -45,6 +45,14 @@ class TaskwarriorCheck(BaseCheck):
             )
 
         version = _taskwarrior_version()
+        if version and version.casefold().startswith("task version:"):
+            return CheckResult(
+                self.id,
+                self.name,
+                self.category,
+                Status.INFO,
+                "The task executable on PATH is the Taskfile runner",
+            )
         if version is None:
             return CheckResult(
                 check_id=self.id,
