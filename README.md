@@ -40,6 +40,17 @@ pip install win-dev-doctor
 
 ## Usage
 
+### CLI quick reference
+
+| Command | Useful flags | Example |
+| --- | --- | --- |
+| `check` | `--only` selects check IDs. `--strict` exits with code 1 on warnings or failures. | `wdd check --only path,git --strict` |
+| `ports` | `--port` filters by port number. `--json` prints machine-readable results. | `wdd ports --port 3000 --json` |
+| `fix` | `--dry-run` previews changes. `--no-git` skips Git fixes. | `wdd fix --dry-run --no-git` |
+| `setup` | `--client` selects an MCP client. `--dry-run` previews its config changes. | `wdd setup --client cursor --dry-run` |
+| `config` | `--json` prints the current configuration in JSON. | `wdd config --json` |
+| `report` | `--format` picks Markdown or HTML. `--output` selects the destination. | `wdd report --format html --output doctor.html` |
+
 ### List available checks
 ```powershell
 wdd list             # Human-readable table
