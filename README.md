@@ -7,6 +7,7 @@
 [![PyPI downloads](https://img.shields.io/pypi/dm/win-dev-doctor.svg)](https://pypi.org/project/win-dev-doctor/)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![MCP Ready](https://img.shields.io/badge/MCP-stdio%20server-38bdf8.svg)](#mcp-server-for-claude-code--cursor)
+[![Official MCP Registry](https://img.shields.io/badge/Official%20MCP-Registry-3d6feb.svg)](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.reillywalter%2Fwin-dev-doctor)
 [![Glama MCP Server](https://img.shields.io/badge/Glama-MCP%20Server-6366f1.svg)](https://glama.ai/mcp/servers/reillywalter/win-dev-doctor)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
