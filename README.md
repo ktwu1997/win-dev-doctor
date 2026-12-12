@@ -304,6 +304,14 @@ uvx --no-cache --from win-dev-doctor wdd check
 If you installed with `uv tool install win-dev-doctor`, update it with
 `uv tool upgrade win-dev-doctor` instead.
 
+**Windows Defender reports missing exclusions or an unreadable list**
+
+Run `wdd check --only defender --verbose` to see the development folders it
+checked. If the list is unreadable, check whether Microsoft Defender is the
+active antivirus. Reading its exclusions can require an administrator terminal.
+On managed devices, ask your security administrator about any performance issue
+and the applicable policy for development folders.
+
 ## Contributing Quickstart
 
 ```powershell
