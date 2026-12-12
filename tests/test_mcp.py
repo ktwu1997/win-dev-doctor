@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from win_dev_doctor import mcp_server, mcp_setup
 from win_dev_doctor.mcp_server import handle_jsonrpc_message, serve_stdio
 
 
@@ -37,6 +38,7 @@ def test_mcp_initialize_and_tools_list() -> None:
         "kill_port",
         "scan_caches",
         "clean_caches",
+        "setup_mcp_client",
     }.issubset(tool_names)
 
 
@@ -158,3 +160,41 @@ def test_mcp_tools_include_safety_annotations() -> None:
     assert by_name["preview_fixes"]["annotations"] == {"readOnlyHint": True, "destructiveHint": False}
     assert by_name["kill_port"]["annotations"] == {"readOnlyHint": False, "destructiveHint": True}
     assert by_name["clean_caches"]["annotations"] == {"readOnlyHint": False, "destructiveHint": True}
+
+
+def test_setup_mcp_tool_previews_until_apply_is_explicit(monkeypatch, tmp_path) -> None:
+    def configure(client_id, **options):
+        return mcp_setup.configure_client(client_id, cwd=tmp_path, **options)
+
+    monkeypatch.setattr(mcp_server, "configure_client", configure)
+    config = tmp_path / ".mcp.json"
+    config.write_text('{"mcpServers":{"existing":{"command":"example"}}}', encoding="utf-8")
+    original = config.read_text(encoding="utf-8")
+    preview = mcp_server.call_mcp_tool("setup_mcp_client", {"client": "claude-code"})
+    payload = json.loads(preview["content"][0]["text"])
+    assert not preview["isError"]
+    assert payload["status"] == "added"
+    assert payload["dry_run"] is True
+    assert payload["backup_path"] is None
+    assert config.read_text(encoding="utf-8") == original
+
+    applied = mcp_server.call_mcp_tool(
+        "setup_mcp_client", {"client": "claude-code", "runner": "wdd", "dry_run": False}
+    )
+    payload = json.loads(applied["content"][0]["text"])
+    assert not applied["isError"]
+    assert payload["dry_run"] is False
+    backup = config.with_suffix(".json.bak")
+    assert payload["backup_path"] == str(backup)
+    assert backup.read_text(encoding="utf-8") == original
+    assert json.loads(config.read_text(encoding="utf-8"))["mcpServers"] == {
+        "existing": {"command": "example"},
+        "win-dev-doctor": {"command": "wdd", "args": ["mcp"]},
+    }
+
+
+def test_setup_requires_supported_client_and_boolean_dry_run() -> None:
+    assert mcp_server.call_mcp_tool("setup_mcp_client", {"client": "unknown"})["isError"]
+    assert mcp_server.call_mcp_tool("setup_mcp_client", {"client": "claude-code", "dry_run": "false"})[
+        "isError"
+    ]

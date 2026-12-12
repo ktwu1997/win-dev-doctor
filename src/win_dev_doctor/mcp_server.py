@@ -11,6 +11,7 @@ from win_dev_doctor.checks.caches import clean_cache_dir, format_bytes, scan_cac
 from win_dev_doctor.checks.path_health import inspect_path
 from win_dev_doctor.checks.ports import kill_port, list_listening_ports
 from win_dev_doctor.fixer import apply_fixes
+from win_dev_doctor.mcp_setup import CLIENTS, configure_client
 from win_dev_doctor.registry import discover_checks
 from win_dev_doctor.reporter import render_html_report, render_markdown_report
 
@@ -180,6 +181,23 @@ MCP_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "setup_mcp_client",
+        "title": "Preview or register win-dev-doctor in an MCP client",
+        "annotations": {"readOnlyHint": False, "destructiveHint": True},
+        "description": (
+            "Preview MCP client registration by default. Set dry_run to false to apply with a backup."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "client": {"type": "string", "enum": list(CLIENTS)},
+                "runner": {"type": "string", "enum": ["uvx", "wdd"], "default": "uvx"},
+                "dry_run": {"type": "boolean", "default": True},
+            },
+            "required": ["client"],
+        },
+    },
 ]
 
 
@@ -342,6 +360,27 @@ def call_mcp_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[st
             payload = {"format": fmt, "output_path": str(out), "bytes": len(rendered.encode("utf-8"))}
             return _text_result(payload)
         return _text_result(rendered)
+
+    if name == "setup_mcp_client":
+        client = args.get("client")
+        runner = args.get("runner", "uvx")
+        dry_run = args.get("dry_run", True)
+        if not isinstance(client, str) or client not in CLIENTS:
+            return _text_result("Choose a supported MCP client.", is_error=True)
+        if runner not in ("uvx", "wdd") or not isinstance(dry_run, bool):
+            return _text_result("Choose runner 'uvx' or 'wdd' and a boolean dry_run value.", is_error=True)
+        action = configure_client(client, use_uvx=runner == "uvx", dry_run=dry_run)
+        return _text_result(
+            {
+                "client": action.client_id,
+                "path": str(action.config_path),
+                "dry_run": dry_run,
+                "status": action.status,
+                "backup_path": str(action.backup_path) if action.backup_path is not None else None,
+                "error": action.error,
+            },
+            is_error=action.status == "error",
+        )
 
     return _text_result(f"Unknown tool: {name}", is_error=True)
 
