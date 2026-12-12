@@ -1,4 +1,5 @@
-"""Check the Rust toolchain (rustc/cargo/rustup ABI) and whether Cargo's bin directory is on PATH."""
+"""Check the Rust toolchain (rustc/cargo/rustup ABI), Cargo's bin directory on PATH, and the size
+of a shared Cargo target directory."""
 
 from __future__ import annotations
 
@@ -6,12 +7,20 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
+from win_dev_doctor.checks.caches import directory_size, format_bytes
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 _INSTALL_HINT = "Install Rust with rustup from https://rustup.rs/ and restart your terminal."
 _WINDOWS_GNU = re.compile(r"-pc-windows-gnu(?:llvm)?$")
+_TARGET_DIR_WARN_BYTES = 10 * 1024**3
 
 
 def _tool_version(binary: str) -> str | None:
@@ -49,11 +58,40 @@ def _active_toolchain() -> str | None:
     return output.split()[0] if output else None
 
 
+def _cargo_home() -> Path:
+    cargo_home = os.environ.get("CARGO_HOME", "").strip()
+    return Path(cargo_home).expanduser() if cargo_home else Path.home() / ".cargo"
+
+
 def cargo_bin_dir() -> Path:
     """Return the Cargo bin directory, honoring CARGO_HOME (default: ~/.cargo/bin)."""
-    cargo_home = os.environ.get("CARGO_HOME", "").strip()
-    root = Path(cargo_home).expanduser() if cargo_home else Path.home() / ".cargo"
-    return root / "bin"
+    return _cargo_home() / "bin"
+
+
+def shared_target_dir() -> Path | None:
+    """Return the global Cargo target dir, or None when every project uses its own ./target.
+
+    Follows Cargo's precedence: CARGO_TARGET_DIR, CARGO_BUILD_TARGET_DIR, then `build.target-dir`
+    in $CARGO_HOME/config (preferred by Cargo when both exist) or $CARGO_HOME/config.toml.
+    """
+    for var in ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"):
+        value = os.environ.get(var, "").strip()
+        if value:
+            return Path(value)
+    home = _cargo_home()
+    config = next((home / name for name in ("config", "config.toml") if (home / name).is_file()), None)
+    if config is None:
+        return None
+    try:
+        with config.open("rb") as file:
+            build = tomllib.load(file).get("build")
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return None
+    target = build.get("target-dir") if isinstance(build, dict) else None
+    if not isinstance(target, str) or not target.strip():
+        return None
+    # Cargo resolves relative config paths against the parent of the folder holding the config file.
+    return home.parent / target
 
 
 def is_on_path(folder: Path, path_value: str) -> bool:
@@ -74,7 +112,10 @@ class RustCheck(BaseCheck):
     id = "rust"
     name = "Rust Toolchain"
     category = "toolchain"
-    description = "Check rustc/cargo availability, an MSVC rustup toolchain, and ~/.cargo/bin on PATH."
+    description = (
+        "Check rustc/cargo availability, an MSVC rustup toolchain, ~/.cargo/bin on PATH, "
+        "and the size of a shared Cargo target dir."
+    )
     order = 33
 
     def _result(
@@ -138,6 +179,14 @@ class RustCheck(BaseCheck):
         toolchain = _active_toolchain() if shutil.which("rustup") else None
         if toolchain:
             details.append(f"Active toolchain: {toolchain}")
+        target_dir = shared_target_dir()
+        target_size = None
+        if target_dir is not None:
+            if target_dir.is_dir():
+                target_size = directory_size(target_dir)
+                details.append(f"Shared target dir: {target_dir} ({format_bytes(target_size)})")
+            else:
+                details.append(f"Shared target dir: {target_dir} (not found)")
         if bin_dir.is_dir() and not bin_on_path:
             return self._result(
                 Status.WARN,
@@ -155,6 +204,17 @@ class RustCheck(BaseCheck):
                 fix_hint=(
                     f"Run `rustup default {msvc_toolchain}` (needs Visual Studio C++ Build Tools; "
                     "see `wdd check --only msvc`)."
+                ),
+            )
+
+        if target_size is not None and target_size >= _TARGET_DIR_WARN_BYTES:
+            return self._result(
+                Status.WARN,
+                f"Shared Cargo target dir {target_dir} uses {format_bytes(target_size)}",
+                details=details,
+                fix_hint=(
+                    "Run `cargo clean` in a project that builds into it; this deletes the whole shared "
+                    "target dir and the next build recompiles from scratch."
                 ),
             )
 

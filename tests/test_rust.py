@@ -15,6 +15,12 @@ RUSTC = "rustc 1.83.0 (90b35a623 2024-11-26)"
 CARGO = "cargo 1.83.0 (5ffbef321 2024-10-29)"
 
 
+@pytest.fixture(autouse=True)
+def _no_target_dir_env(monkeypatch) -> None:
+    monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
+    monkeypatch.delenv("CARGO_BUILD_TARGET_DIR", raising=False)
+
+
 def _cargo_home(tmp_path: Path, monkeypatch, *, create_bin: bool = True) -> Path:
     home = tmp_path / ".cargo"
     if create_bin:
@@ -212,6 +218,97 @@ def test_is_on_path_ignores_quotes_and_trailing_separators(tmp_path: Path) -> No
 
     assert rust.is_on_path(folder, path_value)
     assert not rust.is_on_path(folder, str(tmp_path))
+
+
+def _target_dir_with(path: Path, num_bytes: int) -> Path:
+    (path / "debug").mkdir(parents=True)
+    (path / "debug" / "app.rlib").write_bytes(b"x" * num_bytes)
+    return path
+
+
+def test_large_shared_target_dir_from_env_warns(tmp_path: Path, monkeypatch) -> None:
+    _ok_rust_with_rustup(tmp_path, monkeypatch)
+    _rustup(monkeypatch, "stable-x86_64-pc-windows-msvc (default)\n")
+    target = _target_dir_with(tmp_path / "shared-target", 2048)
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(target))
+    monkeypatch.setattr(rust, "_TARGET_DIR_WARN_BYTES", 1024)
+
+    result = rust.RustCheck().run()
+
+    assert result.status is Status.WARN
+    assert str(target) in result.summary
+    assert "2.0 KB" in result.summary
+    assert f"Shared target dir: {target} (2.0 KB)" in result.details
+    assert "cargo clean" in (result.fix_hint or "")
+
+
+def test_small_shared_target_dir_from_config_is_ok(tmp_path: Path, monkeypatch) -> None:
+    _ok_rust_with_rustup(tmp_path, monkeypatch)
+    _rustup(monkeypatch, "stable-x86_64-pc-windows-msvc (default)\n")
+    (tmp_path / ".cargo" / "config.toml").write_text('[build]\ntarget-dir = "shared-target"\n')
+    target = _target_dir_with(tmp_path / "shared-target", 512)
+    monkeypatch.setattr(rust, "_TARGET_DIR_WARN_BYTES", 1024)
+
+    result = rust.RustCheck().run()
+
+    assert result.status is Status.OK
+    assert f"Shared target dir: {target} (512 B)" in result.details
+
+
+def test_without_shared_target_dir_nothing_is_measured(tmp_path: Path, monkeypatch) -> None:
+    _ok_rust_with_rustup(tmp_path, monkeypatch)
+    _rustup(monkeypatch, "stable-x86_64-pc-windows-msvc (default)\n")
+    monkeypatch.setattr(rust, "directory_size", lambda path: pytest.fail("measured " + str(path)))
+
+    result = rust.RustCheck().run()
+
+    assert result.status is Status.OK
+    assert not any(line.startswith("Shared target dir") for line in result.details)
+
+
+def test_missing_shared_target_dir_is_ok(tmp_path: Path, monkeypatch) -> None:
+    _ok_rust_with_rustup(tmp_path, monkeypatch)
+    _rustup(monkeypatch, "stable-x86_64-pc-windows-msvc (default)\n")
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path / "missing"))
+
+    result = rust.RustCheck().run()
+
+    assert result.status is Status.OK
+    assert f"Shared target dir: {tmp_path / 'missing'} (not found)" in result.details
+
+
+def test_shared_target_dir_env_precedence(tmp_path: Path, monkeypatch) -> None:
+    home = _cargo_home(tmp_path, monkeypatch).parent
+    (home / "config.toml").write_text('[build]\ntarget-dir = "from-config"\n')
+    assert rust.shared_target_dir() == tmp_path / "from-config"
+
+    monkeypatch.setenv("CARGO_BUILD_TARGET_DIR", str(tmp_path / "from-build-env"))
+    assert rust.shared_target_dir() == tmp_path / "from-build-env"
+
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(tmp_path / "from-env"))
+    assert rust.shared_target_dir() == tmp_path / "from-env"
+
+
+def test_shared_target_dir_prefers_extensionless_config(tmp_path: Path, monkeypatch) -> None:
+    home = _cargo_home(tmp_path, monkeypatch).parent
+    absolute = tmp_path / "absolute-target"
+    (home / "config").write_text(f"[build]\ntarget-dir = '{absolute.as_posix()}'\n")
+    (home / "config.toml").write_text('[build]\ntarget-dir = "ignored"\n')
+
+    assert rust.shared_target_dir() == absolute
+
+
+@pytest.mark.parametrize(
+    "config",
+    ["", "[build]\njobs = 4\n", "[build]\ntarget-dir = 5\n", "[build\ntarget-dir = 'x'\n"],
+)
+def test_unset_or_unreadable_config_has_no_shared_target_dir(
+    tmp_path: Path, monkeypatch, config: str
+) -> None:
+    home = _cargo_home(tmp_path, monkeypatch).parent
+    (home / "config.toml").write_text(config)
+
+    assert rust.shared_target_dir() is None
 
 
 def test_check_is_discovered() -> None:
