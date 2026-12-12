@@ -29,6 +29,7 @@ from win_dev_doctor.path_snapshot import collect_path_snapshot, diff_snapshot, e
 from win_dev_doctor.registry import discover_checks
 from win_dev_doctor.reporter import export_diagnostic_bundle, render_html_report, render_markdown_report
 from win_dev_doctor.schemas import REPORT_SCHEMA
+from win_dev_doctor.workspace_bloat import remove_workspace_cache, scan_workspace
 
 app = typer.Typer(
     name="wdd",
@@ -582,6 +583,55 @@ def path_cmd(
         output.print("\n[bold]All PATH entries (in resolution order):[/bold]")
         for idx, entry in enumerate(report.entries, start=1):
             output.print(f"  {idx:>2}. {entry}")
+
+
+@app.command()
+def bloat(
+    workspace: Annotated[
+        Path, typer.Argument(help="Workspace root to scan.", file_okay=False, exists=True)
+    ] = Path("."),
+    older_than: Annotated[
+        int | None, typer.Option("--older-than", min=0, help="Minimum age in days.")
+    ] = None,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Preview matches without removing anything.")
+    ] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Remove matching directories.")] = False,
+    json_out: Annotated[bool, typer.Option("--json", help="Emit JSON results.")] = False,
+) -> None:
+    """Find local build and dependency directories that use disk space."""
+    try:
+        caches = scan_workspace(workspace, older_than=older_than)
+    except OSError as exc:
+        raise typer.BadParameter(f"Unable to scan that workspace: {exc}") from exc
+
+    rows = []
+    for cache in caches:
+        row = {
+            "path": str(cache.path), "kind": cache.kind, "age_days": cache.age_days,
+            "size_bytes": cache.size_bytes, "status": "preview",
+        }
+        if yes and not dry_run:
+            try:
+                remove_workspace_cache(workspace, cache)
+                row["status"] = "removed"
+            except (OSError, ValueError) as exc:
+                row["status"] = "error"
+                row["error"] = str(exc)
+        rows.append(row)
+
+    if json_out:
+        typer.echo(json.dumps(rows, indent=2))
+    else:
+        table = Table("Directory", "Type", "Age", "Space", "Status", title="Workspace disk usage")
+        for row in rows:
+            table.add_row(
+                Text(row["path"]), row["kind"], f"{row['age_days']} d", format_bytes(row["size_bytes"]),
+                Text(row.get("error", row["status"])),
+            )
+        console.print(table if rows else "No matching workspace directories found.")
+    if any(row["status"] == "error" for row in rows):
+        raise typer.Exit(code=1)
 
 
 @app.command()
