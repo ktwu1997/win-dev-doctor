@@ -900,6 +900,130 @@ def test_fix_restore_conflicts_with_rollback(monkeypatch, tmp_path) -> None:
     assert written == []
 
 
+@pytest.fixture
+def wsl_fix_env(monkeypatch, tmp_path):
+    """Run `wdd fix --wslconfig` as on Windows with USERPROFILE and backups under tmp_path."""
+    from win_dev_doctor import fixer
+
+    home = tmp_path / "home"
+    home.mkdir()
+    backup_dir = tmp_path / "backups"
+    monkeypatch.setattr(fixer.sys, "platform", "win32")
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setattr(fixer, "_total_memory_bytes", lambda: 32 * 1024**3)
+    calls: list[dict] = []
+
+    def apply(**kwargs):
+        calls.append(kwargs)
+        return fixer.apply_fixes(**kwargs, backup_dir=backup_dir)
+
+    monkeypatch.setattr("win_dev_doctor.cli.apply_fixes", apply)
+    monkeypatch.setattr("win_dev_doctor.cli.rollback_last_fix", partial(fixer.rollback_last_fix, backup_dir))
+    return SimpleNamespace(home=home, target=home / ".wslconfig", backup_dir=backup_dir, calls=calls)
+
+
+def test_fix_wslconfig_dry_run_previews_without_writing(wsl_fix_env) -> None:
+    wsl_fix_env.target.write_text("[wsl2]\nmemory=12GB\n", encoding="utf-8")
+
+    result = runner.invoke(app, ["fix", "--wslconfig", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert "[wsl2] swap=2GB" in result.output
+    assert "[experimental] autoMemoryReclaim=gradual" in result.output
+    assert "[experimental] sparseVhd=true" in result.output
+    assert "keep your value 12GB" in result.output
+    assert "Dry run" in result.output
+    assert wsl_fix_env.target.read_text(encoding="utf-8") == "[wsl2]\nmemory=12GB\n"
+    assert not wsl_fix_env.backup_dir.exists()
+    assert all(c["fix_path"] is False and c["fix_git"] is False for c in wsl_fix_env.calls)
+
+
+def test_fix_wslconfig_apply_then_rollback_removes_created_file(wsl_fix_env) -> None:
+    result = runner.invoke(app, ["fix", "--wslconfig", "--yes"])
+
+    assert result.exit_code == 0, result.output
+    assert "Backup saved" in result.output
+    assert "wsl --shutdown" in result.output
+    assert "memory=8GB" in wsl_fix_env.target.read_text(encoding="utf-8")
+    assert len(list(wsl_fix_env.backup_dir.glob("backup-*.json"))) == 1
+
+    rolled = runner.invoke(app, ["fix", "--rollback"])
+
+    assert rolled.exit_code == 0, rolled.output
+    assert not wsl_fix_env.target.exists()
+
+
+def test_fix_wslconfig_asks_before_writing(wsl_fix_env) -> None:
+    result = runner.invoke(app, ["fix", "--wslconfig"], input="n\n")
+
+    assert result.exit_code == 0
+    assert "Aborted" in result.output
+    assert not wsl_fix_env.target.exists()
+    assert not wsl_fix_env.backup_dir.exists()
+
+
+def test_fix_wslconfig_nothing_to_change(wsl_fix_env) -> None:
+    original = "[wsl2]\nmemory=4GB\nswap=0\n[experimental]\nautoMemoryReclaim=disabled\nsparseVhd=false\n"
+    wsl_fix_env.target.write_text(original, encoding="utf-8")
+
+    result = runner.invoke(app, ["fix", "--wslconfig", "--yes"])
+
+    assert result.exit_code == 0, result.output
+    assert "already sets" in result.output
+    assert wsl_fix_env.target.read_text(encoding="utf-8") == original
+    assert not wsl_fix_env.backup_dir.exists()
+
+
+def test_fix_wslconfig_reports_unreadable_file(wsl_fix_env) -> None:
+    wsl_fix_env.target.write_bytes("[wsl2]\n".encode("utf-16"))
+
+    result = runner.invoke(app, ["fix", "--wslconfig", "--yes"])
+
+    assert result.exit_code == 1
+    assert "Cannot update" in result.output
+    assert not wsl_fix_env.backup_dir.exists()
+
+
+def test_fix_wslconfig_is_windows_only(monkeypatch, wsl_fix_env) -> None:
+    from win_dev_doctor import fixer
+
+    monkeypatch.setattr(fixer.sys, "platform", "linux")
+
+    result = runner.invoke(app, ["fix", "--wslconfig", "--yes"])
+
+    assert result.exit_code == 0
+    assert "Windows-only" in result.output
+    assert not wsl_fix_env.target.exists()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--rollback"],
+        ["--list-backups"],
+        ["--restore", "backup-20261201T080000Z.json"],
+        ["--symlinks"],
+        ["--no-path"],
+        ["--no-git"],
+        ["--interactive"],
+    ],
+)
+def test_fix_wslconfig_rejects_other_fix_options(monkeypatch, wsl_fix_env, extra) -> None:
+    from win_dev_doctor import fixer
+
+    # The check runs before any platform check; a faked win32 breaks click's lazy imports on error output.
+    monkeypatch.setattr(fixer.sys, "platform", "linux")
+    wsl_fix_env.target.write_text("[wsl2]\nmemory=4GB\n", encoding="utf-8")
+
+    result = runner.invoke(app, ["fix", "--wslconfig", "--yes", *extra])
+
+    assert result.exit_code == 2, result.output
+    assert "--wslconfig" in result.output
+    assert wsl_fix_env.calls == []
+    assert wsl_fix_env.target.read_text(encoding="utf-8") == "[wsl2]\nmemory=4GB\n"
+    assert not wsl_fix_env.backup_dir.exists()
+
+
 def test_tui_quits_on_q() -> None:
     result = runner.invoke(app, ["tui"], input="q\n")
     assert result.exit_code == 0
