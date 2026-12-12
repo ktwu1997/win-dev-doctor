@@ -273,6 +273,10 @@ def check(
         bool,
         typer.Option("--summary-only", help="Print only the final ok/info/warn/fail summary line."),
     ] = False,
+    markdown: Annotated[
+        bool,
+        typer.Option("--markdown", help="Emit a compact Markdown report suitable for LLMs or issues."),
+    ] = False,
     parallel: Annotated[
         bool,
         typer.Option("--parallel", help="Run up to four checks concurrently; keep the same result order."),
@@ -333,6 +337,15 @@ def check(
 
     if format_mode == "sarif":
         typer.echo(render_sarif_report(results, location=location))
+        if strict and failed:
+            raise typer.Exit(code=1)
+        return
+
+    if markdown:
+        lines = ["| Status | Check | Summary |", "|---|---|---|"]
+        for res in results:
+            lines.append(f"| {res.status.value.upper()} | {res.name} (`{res.check_id}`) | {res.summary} |")
+        typer.echo("\n".join(lines))
         if strict and failed:
             raise typer.Exit(code=1)
         return

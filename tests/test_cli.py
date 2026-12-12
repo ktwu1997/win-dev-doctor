@@ -1103,3 +1103,17 @@ def test_list_category_json() -> None:
     data = json.loads(result.output)
     assert len(data) > 0
     assert all(item["category"].lower() == "toolchain" for item in data)
+
+
+def test_check_markdown(monkeypatch) -> None:
+    check = SimpleNamespace(
+        id="sample",
+        name="Sample",
+        category="test",
+        run=lambda: CheckResult("sample", "Sample", "test", Status.OK, "all good"),
+    )
+    monkeypatch.setattr("win_dev_doctor.cli.discover_checks", lambda selected: [check])
+    result = runner.invoke(app, ["check", "--markdown"])
+    assert result.exit_code == 0, result.output
+    assert "| Status | Check | Summary |" in result.output
+    assert "| OK | Sample (`sample`) | all good |" in result.output
