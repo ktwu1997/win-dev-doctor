@@ -69,6 +69,7 @@ wdd check --only path,env,long-paths,git
 wdd check --json
 wdd check --strict      # Exit with code 1 on WARN or FAIL
 wdd check --summary-only  # Only the final ok/info/warn/fail line
+wdd check --parallel      # Run up to four checks at once in the same result order
 wdd check --plain       # ASCII status tags like [WARN] and borders without colors
 ```
 

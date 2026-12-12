@@ -6,6 +6,8 @@ import json
 import platform
 import shutil
 import time
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Annotated
 
@@ -29,7 +31,7 @@ from win_dev_doctor.checks.ports import (
 )
 from win_dev_doctor.fixer import apply_fixes, rollback_last_fix
 from win_dev_doctor.mcp_setup import CLIENTS, configure_client, detect_installed_clients, registration_status
-from win_dev_doctor.models import CheckResult, Status
+from win_dev_doctor.models import BaseCheck, CheckResult, Status
 from win_dev_doctor.path_snapshot import collect_path_snapshot, diff_snapshot, export_snapshot
 from win_dev_doctor.registry import discover_checks
 from win_dev_doctor.reporter import (
@@ -64,6 +66,19 @@ _STATUS_SORT_RANK: dict[Status, int] = {
     Status.OK: 3,
 }
 _VALID_SORT_MODES = ("default", "status", "name")
+
+
+def _timed_check(check: BaseCheck, *, isolate_failure: bool = False) -> tuple[CheckResult, float]:
+    started = time.perf_counter()
+    try:
+        result = check.run()
+    except Exception as error:
+        if not isolate_failure:
+            raise
+        result = CheckResult(
+            check.id, check.name, check.category, Status.FAIL, f"Check raised {type(error).__name__}"
+        )
+    return result, round((time.perf_counter() - started) * 1000, 2)
 
 
 def _sort_check_pairs(
@@ -220,6 +235,10 @@ def check(
         bool,
         typer.Option("--summary-only", help="Print only the final ok/info/warn/fail summary line."),
     ] = False,
+    parallel: Annotated[
+        bool,
+        typer.Option("--parallel", help="Run up to four checks concurrently; keep the same result order."),
+    ] = False,
 ) -> None:
     """Run all Windows developer health checks."""
     format_mode = report_format.strip().lower()
@@ -251,11 +270,11 @@ def check(
         output.print("[red]No matching checks found.[/red] Run `wdd list` to see available IDs.")
         raise typer.Exit(code=1)
 
-    pairs: list[tuple[CheckResult, float]] = []
-    for chk in checks:
-        t0 = time.perf_counter()
-        res = chk.run()
-        pairs.append((res, round((time.perf_counter() - t0) * 1000, 2)))
+    if parallel:
+        with ThreadPoolExecutor(max_workers=min(4, len(checks))) as executor:
+            pairs = list(executor.map(partial(_timed_check, isolate_failure=True), checks))
+    else:
+        pairs = [_timed_check(check) for check in checks]
 
     pairs = _sort_check_pairs(pairs, sort_mode)
     results = [res for res, _ in pairs]
