@@ -27,9 +27,10 @@ class CheckResult:
     summary: str
     details: list[str] = field(default_factory=list)
     fix_hint: str | None = None
+    duration_ms: float | None = None
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        result: dict[str, object] = {
             "id": self.check_id,
             "name": self.name,
             "category": self.category,
@@ -38,6 +39,9 @@ class CheckResult:
             "details": self.details,
             "fix_hint": self.fix_hint,
         }
+        if self.duration_ms is not None:
+            result["duration_ms"] = self.duration_ms
+        return result
 
 
 class BaseCheck(ABC):

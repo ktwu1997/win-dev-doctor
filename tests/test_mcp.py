@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import io
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from win_dev_doctor import mcp_server, mcp_setup
 from win_dev_doctor.mcp_server import handle_jsonrpc_message, serve_stdio
+from win_dev_doctor.models import CheckResult, Status
 
 
 def test_mcp_initialize_and_tools_list() -> None:
@@ -88,6 +90,7 @@ def test_mcp_tools_call_run_health_check_and_inspect_path() -> None:
     assert resp["result"]["isError"] is False
     payload = json.loads(resp["result"]["content"][0]["text"])
     assert [item["id"] for item in payload] == ["path", "env"]
+    assert all(item["duration_ms"] >= 0 for item in payload)
 
     path_resp = handle_jsonrpc_message(
         {
@@ -117,6 +120,41 @@ def test_mcp_stdio_loop() -> None:
     assert len(lines) == 2
     assert lines[0] == {"jsonrpc": "2.0", "id": 10, "result": {}}
     assert lines[1]["error"]["code"] == -32601
+
+
+def test_health_checks_report_progress_and_durations(monkeypatch) -> None:
+    first = CheckResult("first", "First", "test", Status.OK, "Complete")
+    second = CheckResult("second", "Second", "test", Status.OK, "Complete")
+    checks = [SimpleNamespace(run=lambda: first), SimpleNamespace(run=lambda: second)]
+    monkeypatch.setattr("win_dev_doctor.mcp_server.discover_checks", lambda selected: checks)
+    clock = iter([1.0, 1.0025, 2.0, 2.01])
+    monkeypatch.setattr("win_dev_doctor.mcp_server.perf_counter", lambda: next(clock))
+    request = {
+        "jsonrpc": "2.0", "id": 30, "method": "tools/call",
+        "params": {"name": "run_health_check", "_meta": {"progressToken": "check-30"}},
+    }
+    stdout = io.StringIO()
+    serve_stdio(io.StringIO(json.dumps(request) + "\n"), stdout)
+    progress1, progress2, response = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    for count, notification in enumerate((progress1, progress2), start=1):
+        assert notification == {
+            "jsonrpc": "2.0", "method": "notifications/progress",
+            "params": {"progressToken": "check-30", "progress": count, "total": 2},
+        }
+    assert response["id"] == 30
+    result = json.loads(response["result"]["content"][0]["text"])
+    assert [item["duration_ms"] for item in result] == [2.5, 10.0]
+    assert first.duration_ms is None and second.duration_ms is None
+
+
+def test_no_progress_notification_without_token(monkeypatch) -> None:
+    check = SimpleNamespace(run=lambda: CheckResult("one", "One", "test", Status.OK, "Complete"))
+    monkeypatch.setattr("win_dev_doctor.mcp_server.discover_checks", lambda selected: [check])
+    request = {"jsonrpc": "2.0", "id": 31, "method": "tools/call", "params": {"name": "run_health_check"}}
+    stdout = io.StringIO()
+    serve_stdio(io.StringIO(json.dumps(request) + "\n"), stdout)
+    response, = stdout.getvalue().splitlines()
+    assert json.loads(response)["id"] == 31
 
 
 def test_mcp_preview_fixes_and_generate_report(tmp_path) -> None:
