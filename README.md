@@ -187,6 +187,9 @@ In clients with a prompt picker, choose `troubleshoot-port` to identify a port's
 | Claude Code | `<project>\.mcp.json` | Per project |
 | Cursor | `%USERPROFILE%\.cursor\mcp.json` | Global |
 | VS Code | `<project>\.vscode\mcp.json` | Per project |
+| Windsurf | `%USERPROFILE%\.codeium\windsurf\mcp_config.json` | Global |
+| Zed | `%APPDATA%\Zed\settings.json` | Global |
+| Cline for VS Code | `%APPDATA%\Code\User\globalStorage\saoudrizwan.claude-dev\settings\cline_mcp_settings.json` | Global |
 
 `wdd setup` writes the server entry to these files automatically (with a `.bak` backup first). VS Code uses the `servers` key instead of `mcpServers`.
 

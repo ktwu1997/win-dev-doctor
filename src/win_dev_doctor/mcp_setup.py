@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 from dataclasses import dataclass
@@ -24,7 +25,14 @@ CLIENTS: dict[str, ClientSpec] = {
     "claude-code": ClientSpec("claude-code", "Claude Code (.mcp.json)", "mcpServers"),
     "cursor": ClientSpec("cursor", "Cursor", "mcpServers"),
     "vscode": ClientSpec("vscode", "VS Code (.vscode/mcp.json)", "servers", include_stdio_type=True),
+    "windsurf": ClientSpec("windsurf", "Windsurf", "mcpServers"),
+    "zed": ClientSpec("zed", "Zed", "context_servers"),
+    "cline": ClientSpec("cline", "Cline for VS Code", "mcpServers"),
 }
+
+_JSON_STRING = r'"(?:\\.|[^"\\])*"'
+_JSONC_COMMENTS = re.compile(rf"({_JSON_STRING})|//[^\r\n]*|/\*[\s\S]*?\*/")
+_JSONC_TRAILING_COMMAS = re.compile(rf"({_JSON_STRING})|,(?=\s*[}}\]])")
 
 
 @dataclass(slots=True)
@@ -59,13 +67,37 @@ def resolve_client_path(client_id: str, *, home: Path | None = None, cwd: Path |
     if client_id == "vscode":
         return base_cwd / ".vscode" / "mcp.json"
 
+    if client_id == "windsurf":
+        return base_home / ".codeium" / "windsurf" / "mcp_config.json"
+
+    if client_id in {"zed", "cline"}:
+        config_home = Path(os.environ.get("XDG_CONFIG_HOME") or (base_home / ".config"))
+        if sys.platform == "win32":
+            appdata = Path(os.environ.get("APPDATA") or (base_home / "AppData" / "Roaming"))
+            if client_id == "zed":
+                return appdata / "Zed" / "settings.json"
+            config_home = appdata
+        elif client_id == "zed":
+            return config_home / "zed" / "settings.json"
+        elif sys.platform == "darwin":
+            config_home = base_home / "Library" / "Application Support"
+        return (
+            config_home
+            / "Code"
+            / "User"
+            / "globalStorage"
+            / "saoudrizwan.claude-dev"
+            / "settings"
+            / "cline_mcp_settings.json"
+        )
+
     raise ValueError(f"Unsupported client: {client_id}")
 
 
 def detect_installed_clients(*, home: Path | None = None, cwd: Path | None = None) -> list[str]:
     """Return client IDs whose config file or parent app directory already exists."""
     detected: list[str] = []
-    for cid in ("claude-desktop", "cursor", "claude-code", "vscode"):
+    for cid in ("claude-desktop", "cursor", "claude-code", "vscode", "windsurf", "zed", "cline"):
         cfg_path = resolve_client_path(cid, home=home, cwd=cwd)
         if cid == "claude-code":
             if cfg_path.exists():
@@ -89,11 +121,16 @@ def build_server_entry(spec: ClientSpec, *, use_uvx: bool = True) -> dict[str, A
         }
     if spec.include_stdio_type:
         return {"type": "stdio", **entry}
+    if spec.id == "cline":
+        return {**entry, "disabled": False, "autoApprove": []}
     return entry
 
 
 def _read_config(path: Path, spec: ClientSpec) -> tuple[dict[str, Any], dict[str, Any]]:
     raw = path.read_text(encoding="utf-8-sig")
+    if spec.id == "zed":
+        raw = _JSONC_COMMENTS.sub(lambda token: token.group(1) or " ", raw)
+        raw = _JSONC_TRAILING_COMMAS.sub(lambda token: token.group(1) or "", raw)
     data = json.loads(raw) if raw.strip() else {}
     if not isinstance(data, dict):
         raise ValueError("Expected top-level JSON object.")

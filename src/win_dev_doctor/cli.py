@@ -925,7 +925,7 @@ def setup(
         typer.Option(
             "--client",
             "-c",
-            help="Comma-separated clients (claude-desktop, claude-code, cursor, vscode) or 'all'.",
+            help="Comma-separated clients (" + ", ".join(CLIENTS) + ") or 'all'.",
         ),
     ] = None,
     runner: Annotated[
@@ -948,7 +948,7 @@ def setup(
         bool, typer.Option("--status", help="Inspect client registrations without changing any files.")
     ] = False,
 ) -> None:
-    """Register win-dev-doctor in Claude Desktop, Claude Code, Cursor, or VS Code MCP config."""
+    """Register win-dev-doctor in a supported client's MCP configuration."""
     mode = runner.strip().lower()
     if mode not in {"uvx", "wdd"}:
         console.print(f"[red]Invalid runner '{runner}'. Choose 'uvx' or 'wdd'.[/red]")
