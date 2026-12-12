@@ -167,9 +167,23 @@ wdd path --diff before.json    # Show changes in PATH entries or their order sin
 wdd path --fix         # Back up and remove missing/duplicate user PATH entries
 wdd fix --dry-run      # Preview PATH & Git fixes before applying
 wdd fix                # Apply fixes with automatic JSON backup
-wdd fix --rollback     # Restore the previous PATH & Git config
-wdd fix --list-backups # List saved PATH & Git backups, newest first
+wdd fix --rollback     # Restore the previous PATH, Git & .wslconfig backup
+wdd fix --list-backups # List saved PATH, Git & .wslconfig backups, newest first
 wdd fix --restore backup-20261212T101500Z.json  # Restore a specific backup by name
+```
+
+`wdd fix --wslconfig` only touches `%USERPROFILE%\.wslconfig` (Windows-only). It previews and, after
+confirmation and a backup, adds the [documented](https://learn.microsoft.com/en-us/windows/wsl/wsl-config)
+keys that are missing: `[wsl2]` `memory` (half of RAM, capped at 8GB) and `swap` (a quarter of that, rounded
+up to whole GB), plus `[experimental]` `autoMemoryReclaim=gradual` and `sparseVhd=true`. The 8GB cap and the
+swap size are `wdd`'s own defaults, not WSL's (WSL's default swap is a quarter of the host RAM). Keys you
+already set are kept and reported, and comments and other settings stay as they are. `--rollback` or
+`--restore` puts the previous file back, or deletes it if `wdd` created it. Run `wsl --shutdown` afterwards to
+apply the changes. `--wslconfig` can only be combined with `--dry-run` or `--yes`.
+
+```powershell
+wdd fix --wslconfig --dry-run  # Preview the .wslconfig additions
+wdd fix --wslconfig            # Apply them with automatic JSON backup
 ```
 
 ### Reclaim developer cache space

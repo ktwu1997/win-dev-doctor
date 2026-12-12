@@ -1,15 +1,19 @@
-"""Safe remediation helpers for Windows PATH and Git configuration with backup/rollback."""
+"""Safe remediation helpers for Windows PATH, Git and `.wslconfig` settings with backup/rollback."""
 
 from __future__ import annotations
 
 import json
+import math
 import os
+import re
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+
+import psutil
 
 BACKUP_DIR = Path.home() / ".win-dev-doctor" / "backups"
 
@@ -36,9 +40,24 @@ class GitFixPlan:
 
 
 @dataclass(slots=True)
+class WslConfigPlan:
+    path: Path
+    original: str | None
+    updated: str
+    added: list[tuple[str, str, str]] = field(default_factory=list)
+    kept: list[tuple[str, str, str]] = field(default_factory=list)
+    error: str | None = None
+
+    @property
+    def has_changes(self) -> bool:
+        return bool(self.added) and self.error is None
+
+
+@dataclass(slots=True)
 class FixSummary:
     path_plan: PathFixPlan | None = None
     git_plan: GitFixPlan | None = None
+    wslconfig_plan: WslConfigPlan | None = None
     backup_file: Path | None = None
     applied: bool = False
 
@@ -142,14 +161,102 @@ def plan_git_fixes() -> GitFixPlan:
     return GitFixPlan(changes=changes)
 
 
+# Keys and allowed values: https://learn.microsoft.com/en-us/windows/wsl/wsl-config
+# (`memory` and `swap` live in [wsl2]; `autoMemoryReclaim` and `sparseVhd` in [experimental]).
+WSLCONFIG_MEMORY_CAP_GB = 8
+_WSL_SECTION_RE = re.compile(r"\[\s*([^\]]+?)\s*\]\s*(?:[#;].*)?")
+_WSL_KEY_RE = re.compile(r"([^=#;\[\s][^=]*?)\s*=\s*(.*)")
+
+
+def wslconfig_path() -> Path:
+    """Return `%USERPROFILE%\\.wslconfig`, the per-user WSL 2 settings file."""
+    return Path(os.environ.get("USERPROFILE") or Path.home()) / ".wslconfig"
+
+
+def _total_memory_bytes() -> int:
+    return int(psutil.virtual_memory().total)
+
+
+def wslconfig_defaults(total_memory: int) -> list[tuple[str, str, str]]:
+    """Recommended (section, key, value) entries for a host with `total_memory` bytes of RAM.
+
+    `memory` is half of the host RAM (WSL's own default) rounded down to whole GB, capped at
+    WSLCONFIG_MEMORY_CAP_GB and at least 1GB. `swap` is 25% of that `memory` value rounded up to whole
+    GB. The 8GB cap and this swap rule are win-dev-doctor's own defaults, not WSL's: WSL's default
+    swap is 25% of the host RAM, so on large hosts this sets a much smaller swap file.
+    """
+    memory_gb = max(1, min(WSLCONFIG_MEMORY_CAP_GB, total_memory // 2 // 1024**3))
+    swap_gb = math.ceil(memory_gb / 4)
+    return [
+        ("wsl2", "memory", f"{memory_gb}GB"),
+        ("wsl2", "swap", f"{swap_gb}GB"),
+        ("experimental", "autoMemoryReclaim", "gradual"),
+        ("experimental", "sparseVhd", "true"),
+    ]
+
+
+def plan_wslconfig_fixes(path: Path | None = None) -> WslConfigPlan | None:
+    """Plan the missing `.wslconfig` defaults, keeping every key the user already set (Windows only)."""
+    if sys.platform != "win32":
+        return None
+    target = path if path is not None else wslconfig_path()
+    original: str | None = None
+    if target.exists():
+        try:
+            original = target.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            return WslConfigPlan(target, None, "", error=f"Cannot read {target} as UTF-8 text: {exc}")
+
+    text = original or ""
+    newline = "\r\n" if original is None or "\r\n" in original else "\n"
+    lines = text.splitlines(keepends=True)
+    insert_after: dict[str, int] = {}
+    existing: dict[str, tuple[str, str]] = {}
+    current = ""
+    for index, line in enumerate(lines):
+        stripped = line.lstrip("\ufeff").strip()
+        if header := _WSL_SECTION_RE.fullmatch(stripped):
+            current = header.group(1).lower()
+            insert_after[current] = index
+        elif current and (pair := _WSL_KEY_RE.fullmatch(stripped)):
+            existing.setdefault(pair.group(1).lower(), (current, pair.group(2)))
+            insert_after[current] = index
+
+    added: list[tuple[str, str, str]] = []
+    kept: list[tuple[str, str, str]] = []
+    for section, key, value in wslconfig_defaults(_total_memory_bytes()):
+        if key.lower() in existing:
+            kept.append((existing[key.lower()][0], key, existing[key.lower()][1]))
+        else:
+            added.append((section, key, value))
+
+    new_sections: dict[str, list[str]] = {}
+    for section, key, value in added:
+        new_sections.setdefault(section, []).append(f"{key}={value}{newline}")
+    for section in sorted((s for s in new_sections if s in insert_after), key=insert_after.get, reverse=True):
+        index = insert_after[section]
+        if not lines[index].endswith(("\n", "\r")):
+            lines[index] += newline
+        lines[index + 1 : index + 1] = new_sections[section]
+    for section, entries in new_sections.items():
+        if section in insert_after:
+            continue
+        if lines and not lines[-1].endswith(("\n", "\r")):
+            lines[-1] += newline
+        lines.extend(([newline] if lines else []) + [f"[{section}]{newline}", *entries])
+
+    return WslConfigPlan(target, original, "".join(lines), added=added, kept=kept)
+
+
 def save_backup(
     *,
     user_path: str | None,
     reg_type: int | None,
     git_prev: dict[str, str | None],
     backup_dir: Path = BACKUP_DIR,
+    wslconfig: WslConfigPlan | None = None,
 ) -> Path:
-    """Write a timestamped JSON backup before mutating registry or Git config."""
+    """Write a timestamped JSON backup before mutating registry, Git config or `.wslconfig`."""
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out = backup_dir / f"backup-{stamp}.json"
@@ -159,6 +266,9 @@ def save_backup(
         "user_path_reg_type": reg_type,
         "git_prev": git_prev,
     }
+    if wslconfig is not None:
+        # `content` is None when the file did not exist, so a restore deletes the created file.
+        payload["wslconfig"] = {"path": str(wslconfig.path), "content": wslconfig.original}
     out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     return out
 
@@ -168,9 +278,10 @@ def apply_fixes(
     dry_run: bool = True,
     fix_path: bool = True,
     fix_git: bool = True,
+    fix_wslconfig: bool = False,
     backup_dir: Path = BACKUP_DIR,
 ) -> FixSummary:
-    """Preview or apply safe PATH and Git Windows fixes."""
+    """Preview or apply safe PATH, Git and (opt-in) `.wslconfig` Windows fixes."""
     path_plan: PathFixPlan | None = None
     reg_type: int | None = None
     if fix_path:
@@ -180,10 +291,12 @@ def apply_fixes(
             path_plan = clean_path_entries(raw_path)
 
     git_plan = plan_git_fixes() if fix_git else None
+    wsl_plan = plan_wslconfig_fixes() if fix_wslconfig else None
+    has_wsl = bool(wsl_plan and wsl_plan.has_changes)
 
-    has_any = bool((path_plan and path_plan.has_changes) or (git_plan and git_plan.has_changes))
+    has_any = bool((path_plan and path_plan.has_changes) or (git_plan and git_plan.has_changes) or has_wsl)
     if dry_run or not has_any:
-        return FixSummary(path_plan=path_plan, git_plan=git_plan, applied=False)
+        return FixSummary(path_plan=path_plan, git_plan=git_plan, wslconfig_plan=wsl_plan, applied=False)
 
     git_prev = {k: old for k, (old, _) in (git_plan.changes.items() if git_plan else {})}
     backup_file = save_backup(
@@ -191,6 +304,7 @@ def apply_fixes(
         reg_type=reg_type,
         git_prev=git_prev,
         backup_dir=backup_dir,
+        wslconfig=wsl_plan if has_wsl else None,
     )
 
     if path_plan and path_plan.has_changes:
@@ -200,9 +314,13 @@ def apply_fixes(
         for key, (_, new_val) in git_plan.changes.items():
             _git_set(key, new_val)
 
+    if wsl_plan and has_wsl:
+        wsl_plan.path.write_bytes(wsl_plan.updated.encode("utf-8"))
+
     return FixSummary(
         path_plan=path_plan,
         git_plan=git_plan,
+        wslconfig_plan=wsl_plan,
         backup_file=backup_file,
         applied=True,
     )
@@ -239,6 +357,14 @@ def _restore_from(backup: Path) -> None:
     for key, prev_val in (data.get("git_prev") or {}).items():
         if shutil.which("git"):
             _git_set(key, prev_val)
+
+    wslconfig = data.get("wslconfig")
+    if isinstance(wslconfig, dict) and wslconfig.get("path"):
+        target = Path(wslconfig["path"])
+        if wslconfig.get("content") is None:
+            target.unlink(missing_ok=True)
+        else:
+            target.write_bytes(str(wslconfig["content"]).encode("utf-8"))
 
 
 def restore_backup(name: str, backup_dir: Path = BACKUP_DIR) -> Path:

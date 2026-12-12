@@ -1022,6 +1022,42 @@ def _run_fix_flow(
     output.print("[bold green]Fixes applied.[/bold green] Run `wdd fix --rollback` to undo.")
 
 
+def _run_wslconfig_flow(*, dry_run: bool, yes: bool) -> None:
+    preview = apply_fixes(dry_run=True, fix_path=False, fix_git=False, fix_wslconfig=True)
+    plan = preview.wslconfig_plan
+    if plan is None:
+        console.print("[yellow]`--wslconfig` is Windows-only; nothing was changed.[/yellow]")
+        return
+    if plan.error:
+        console.print(f"[red]Cannot update .wslconfig:[/red] {escape(plan.error)}")
+        raise typer.Exit(code=1)
+
+    console.print(f"[bold yellow]WSL settings ({escape(str(plan.path))}):[/bold yellow]")
+    for section, key, value in plan.added:
+        console.print(f"  + {escape(f'[{section}] {key}={value}')}")
+    for section, key, value in plan.kept:
+        console.print(f"  = {escape(f'[{section}] {key}')}: keep your value {escape(value)}")
+    if not plan.has_changes:
+        console.print("[green]Nothing to fix — .wslconfig already sets these keys.[/green]")
+        return
+
+    if dry_run:
+        console.print("\n[cyan]Dry run — no changes were applied.[/cyan]")
+        return
+
+    if not yes:
+        confirmed = typer.confirm("Apply these changes (a backup will be saved first)?", default=True)
+        if not confirmed:
+            console.print("Aborted.")
+            raise typer.Exit(code=0)
+
+    result = apply_fixes(dry_run=False, fix_path=False, fix_git=False, fix_wslconfig=True)
+    if result.backup_file:
+        console.print(f"[dim]Backup saved:[/dim] {result.backup_file}")
+    console.print("[bold green].wslconfig updated.[/bold green] Run `wdd fix --rollback` to undo.")
+    console.print("Run `wsl --shutdown` and restart your distros for WSL to pick up the new settings.")
+
+
 @app.command()
 def fix(
     dry_run: Annotated[
@@ -1030,11 +1066,11 @@ def fix(
     ] = False,
     rollback: Annotated[
         bool,
-        typer.Option("--rollback", help="Restore the most recent PATH/Git backup."),
+        typer.Option("--rollback", help="Restore the most recent PATH/Git/.wslconfig backup."),
     ] = False,
     list_backups_: Annotated[
         bool,
-        typer.Option("--list-backups", help="List saved PATH/Git backups, newest first."),
+        typer.Option("--list-backups", help="List saved PATH/Git/.wslconfig backups, newest first."),
     ] = False,
     restore: Annotated[
         str | None,
@@ -1060,8 +1096,23 @@ def fix(
         bool,
         typer.Option("--interactive", "-i", help="Interactively confirm each fix step."),
     ] = False,
+    wslconfig: Annotated[
+        bool,
+        typer.Option(
+            "--wslconfig",
+            help="Only add missing WSL2 memory, swap, autoMemoryReclaim and sparseVhd defaults to "
+            "%USERPROFILE%\\.wslconfig, keeping keys you already set (Windows-only). "
+            "Combine only with --dry-run or --yes.",
+        ),
+    ] = False,
 ) -> None:
     """Safely fix user PATH and Git Windows settings with automatic backup and rollback."""
+    if wslconfig and (
+        rollback or list_backups_ or restore is not None or symlinks or no_path or no_git or interactive
+    ):
+        raise typer.BadParameter(
+            "Combine --wslconfig only with --dry-run or --yes.", param_hint="--wslconfig"
+        )
     if symlinks:
         console.print("[bold cyan]Windows Developer Mode / Symlinks Guide[/bold cyan]")
         console.print(
@@ -1101,6 +1152,10 @@ def fix(
             console.print("[yellow]No backups found to roll back.[/yellow]")
             raise typer.Exit(code=1)
         console.print(f"[green]Restored backup:[/green] {restored}")
+        return
+
+    if wslconfig:
+        _run_wslconfig_flow(dry_run=dry_run, yes=yes)
         return
 
     if interactive:
