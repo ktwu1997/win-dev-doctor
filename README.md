@@ -420,3 +420,10 @@ Drop a single file in `src/win_dev_doctor/checks/` subclassing `BaseCheck` — t
 [MIT](LICENSE)
 
 <!-- mcp-name: io.github.reillywalter/win-dev-doctor -->
+
+### Project Config (`wdd init`) & Interactive Fixes
+
+```powershell
+wdd init                  # Generate .wdd.toml with auto-detected project checks
+wdd fix --interactive     # Step-by-step confirmation for PATH and Git fixes
+```
