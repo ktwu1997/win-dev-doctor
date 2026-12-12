@@ -10,7 +10,9 @@ from pathlib import PureWindowsPath
 from win_dev_doctor.checks.caches import format_bytes
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
 
-MIN_FREE_BYTES = 10 * 1024**3
+MIN_FREE_BYTES = 15 * 1024**3
+MIN_FREE_PERCENT = 10
+MIN_FREE_TEXT = f"{MIN_FREE_BYTES / 1024**3:g} GB"
 
 
 class DiskSpaceCheck(BaseCheck):
@@ -32,22 +34,28 @@ class DiskSpaceCheck(BaseCheck):
         unreadable = False
         for drive in dict.fromkeys((system, workspace)):
             try:
-                free = shutil.disk_usage(drive).free
+                usage = shutil.disk_usage(drive)
             except OSError as exc:
                 result.details.append(f"{drive}: could not read free space ({exc})")
                 unreadable = True
                 continue
-            result.details.append(f"{drive}: {format_bytes(free)} free")
+            free = usage.free
+            result.details.append(f"{drive}: {format_bytes(free)} free of {format_bytes(usage.total)}")
+            tripped = []
             if free < MIN_FREE_BYTES:
-                low.append(str(drive))
+                tripped.append(f"less than {MIN_FREE_TEXT}")
+            if free * 100 < usage.total * MIN_FREE_PERCENT:
+                tripped.append(f"less than {MIN_FREE_PERCENT}% of the drive")
+            if tripped:
+                low.append(f"{drive} ({' and '.join(tripped)})")
 
         if low:
             result.status = Status.WARN
-            result.summary = f"Less than 10 GB free on {', '.join(low)}"
+            result.summary = f"Low free space on {', '.join(low)}"
             result.fix_hint = "Run `wdd clean --dry-run` to preview reclaimable cache space."
         elif unreadable:
             result.summary = "Could not check free space on every drive"
         else:
             result.status = Status.OK
-            result.summary = "At least 10 GB free on each drive"
+            result.summary = f"At least {MIN_FREE_TEXT} and {MIN_FREE_PERCENT}% free on each drive"
         return result

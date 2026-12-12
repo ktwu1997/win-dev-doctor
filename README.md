@@ -300,7 +300,7 @@ Or if `wdd` is already installed globally (`uv tool install win-dev-doctor`):
 | `wslconfig` | windows | Warns when `%USERPROFILE%\.wslconfig` does not cap WSL2 (and Docker Desktop) memory; reports swap; fix with `wdd fix --wslconfig` |
 | `ports` | runtime | Active processes occupying common local dev ports |
 | `caches` | disk | Reclaimable disk space across package manager caches |
-| `disk-space` | disk | Warns below 10 GB free on the Windows system or current workspace drive |
+| `disk-space` | disk | Warns below 15 GB or 10% free on the Windows system or current workspace drive |
 | `gomodcache` | disk | Location and size of the module cache reported by `go env GOMODCACHE` |
 | `defender` | performance | Windows Defender exclusions for common dev folders |
 
