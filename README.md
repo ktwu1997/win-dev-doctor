@@ -317,6 +317,33 @@ active antivirus. Reading its exclusions can require an administrator terminal.
 On managed devices, ask your security administrator about any performance issue
 and the applicable policy for development folders.
 
+### Shell completion
+
+Generate completion for the terminal you use. The `completion` command prints
+the script so you can load it from that shell's profile.
+
+In Windows PowerShell 5.1 or PowerShell 7, generate a UTF-8 script:
+
+```powershell
+$completionFile = Join-Path $env:LOCALAPPDATA 'wdd-completion.ps1'
+wdd completion powershell | Set-Content -LiteralPath $completionFile -Encoding utf8
+. $completionFile
+```
+
+To load it on future starts, add
+`. (Join-Path $env:LOCALAPPDATA 'wdd-completion.ps1')` to
+`$PROFILE.CurrentUserCurrentHost` in each PowerShell version you use.
+
+In Git Bash, save and source its Bash completion script:
+
+```bash
+mkdir -p ~/.config/wdd
+wdd completion bash > ~/.config/wdd/completion.bash
+source ~/.config/wdd/completion.bash
+```
+
+Add the `source` line to `~/.bashrc` for future Git Bash sessions.
+
 ## Contributing Quickstart
 
 ```powershell

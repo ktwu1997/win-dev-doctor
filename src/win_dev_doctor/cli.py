@@ -7,6 +7,7 @@ import platform
 import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
+from enum import Enum
 from functools import partial
 from pathlib import Path
 from typing import Annotated
@@ -18,6 +19,7 @@ from rich.live import Live
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
+from typer.completion import get_completion_script
 
 from win_dev_doctor import __version__
 from win_dev_doctor.check_diff import read_statuses, status_change
@@ -66,6 +68,21 @@ _STATUS_SORT_RANK: dict[Status, int] = {
     Status.OK: 3,
 }
 _VALID_SORT_MODES = ("default", "status", "name")
+
+
+class CompletionShell(str, Enum):
+    powershell = "powershell"
+    pwsh = "pwsh"
+    bash = "bash"
+
+
+@app.command()
+def completion(
+    shell: Annotated[CompletionShell, typer.Argument(help="Shell to generate completion for.")],
+) -> None:
+    """Print shell completion for Windows PowerShell, PowerShell 7, or Git Bash."""
+    template = "powershell" if shell is CompletionShell.pwsh else shell.value
+    typer.echo(get_completion_script(prog_name="wdd", complete_var="_WDD_COMPLETE", shell=template))
 
 
 def _timed_check(check: BaseCheck, *, isolate_failure: bool = False) -> tuple[CheckResult, float]:
