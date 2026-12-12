@@ -297,6 +297,7 @@ Or if `wdd` is already installed globally (`uv tool install win-dev-doctor`):
 | `git-cred` | toolchain | Checks global `credential.helper` and warns if unset or using plain-text `store` |
 | `git-defaults` | toolchain | Reports global `init.defaultBranch` and `pull.rebase` settings |
 | `wsl` | windows | WSL availability and installed Linux distros |
+| `wslconfig` | windows | Warns when `%USERPROFILE%\.wslconfig` does not cap WSL2 (and Docker Desktop) memory; reports swap; fix with `wdd fix --wslconfig` |
 | `ports` | runtime | Active processes occupying common local dev ports |
 | `caches` | disk | Reclaimable disk space across package manager caches |
 | `disk-space` | disk | Warns below 10 GB free on the Windows system or current workspace drive |
