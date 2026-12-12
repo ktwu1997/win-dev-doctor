@@ -199,6 +199,23 @@ no caches match). Each entry has `id`, `name`, `path`, and `size_bytes`.
 With `--json --yes`, the command also cleans the selected caches and reports
 `reclaimed_bytes` and `failed_items` per cache. An explicit dry run always takes precedence.
 
+## GitHub Actions
+
+Use the composite action on a Windows runner to check PATH, long path support,
+and available disk space. Set `strict: "true"` to fail the step when a check
+reports a warning or failure.
+
+```yaml
+jobs:
+  environment:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: reillywalter/win-dev-doctor@main
+        with:
+          strict: "true"
+```
+
 ## MCP Server (for Claude Code / Cursor)
 
 [![win-dev-doctor MCP server](https://glama.ai/mcp/servers/reillywalter/win-dev-doctor/badge)](https://glama.ai/mcp/servers/reillywalter/win-dev-doctor)
