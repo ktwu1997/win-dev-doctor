@@ -87,6 +87,7 @@ class ExcludedPortsCheck(BaseCheck):
         "Detect Hyper-V / WSL2 / WinNAT reserved TCP port ranges blocking common dev ports."
     )
     order = 61
+    monitored_ports: frozenset[int] = COMMON_DEV_PORTS
 
     def run(self) -> CheckResult:
         if sys.platform != "win32":
@@ -110,7 +111,7 @@ class ExcludedPortsCheck(BaseCheck):
             )
 
         ranges = parse_excluded_port_ranges(output)
-        blocked = find_blocked_dev_ports(ranges)
+        blocked = find_blocked_dev_ports(ranges, self.monitored_ports)
 
         if blocked:
             blocked_list = ", ".join(str(port) for port, _ in blocked)

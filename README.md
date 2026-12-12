@@ -77,6 +77,28 @@ wdd check --plain       # ASCII status tags like [WARN] and borders without colo
 Use `--strict` (or its alias `--fail-on-warn`) in CI or pre-commit hooks when warnings should fail the check.
 It also works with `--json`, which still prints the full report.
 
+### Project configuration
+
+Run `wdd init` to create a `.wdd.toml` file, then set the checks and
+ports the project uses. For example:
+
+```toml
+[wdd]
+checks = ["tools", "ports", "path"]
+ignore = ["defender"]
+dev_ports = [3000, 5432, 8080]
+
+[wdd.tool_versions]
+node = "24"
+python = "3.13"
+```
+
+`tool_versions` values match a full version or its dot-separated prefix.
+When `.wdd.toml` is absent, the same settings can live under
+`[tool.win-dev-doctor]` in `pyproject.toml`. In that case put versions in
+`[tool.win-dev-doctor.tool_versions]`. `wdd check --only` overrides project
+check selection. `wdd ports --all` and `--port` override the common port list.
+
 To validate saved reports in CI, run `wdd schema > wdd.schema.json` and pass
 the file to a JSON Schema (Draft 2020-12) validator. The same schema accepts
 both `wdd check --json` (including `--benchmark`) and `wdd path --json`

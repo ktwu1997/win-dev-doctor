@@ -154,6 +154,7 @@ def list_listening_ports(
     *,
     dev_only: bool = False,
     port_filter: int | None = None,
+    dev_ports: frozenset[int] = COMMON_DEV_PORTS,
 ) -> list[PortEntry]:
     """Return active TCP LISTEN sockets sorted by port and PID."""
     entries: list[PortEntry] = []
@@ -175,7 +176,7 @@ def list_listening_ports(
 
         if port_filter is not None and port != port_filter:
             continue
-        if dev_only and port not in COMMON_DEV_PORTS:
+        if dev_only and port not in dev_ports:
             continue
 
         key = (port, pid, addr)
@@ -251,9 +252,11 @@ class DevPortsCheck(BaseCheck):
     category = "runtime"
     description = "List processes bound to common local development ports (3000, 5173, 8000, 8080, etc.)."
     order = 60
+    monitored_ports: frozenset[int] | None = None
 
     def run(self) -> CheckResult:
-        dev_ports = list_listening_ports(dev_only=True)
+        options = {"dev_ports": self.monitored_ports} if self.monitored_ports is not None else {}
+        dev_ports = list_listening_ports(dev_only=True, **options)
         if not dev_ports:
             return CheckResult(
                 check_id=self.id,
