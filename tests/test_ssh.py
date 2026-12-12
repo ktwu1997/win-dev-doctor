@@ -14,6 +14,14 @@ from win_dev_doctor.registry import discover_checks
 SECRET = "sample private key material"
 
 
+@pytest.fixture(autouse=True)
+def no_service_query(monkeypatch):
+    """Never query the real Windows service; PowerShell reports nothing unless a test says otherwise."""
+    monkeypatch.setattr(
+        ssh.subprocess, "run", lambda args, **kwargs: subprocess.CompletedProcess(args, 1, "", "")
+    )
+
+
 @pytest.fixture
 def ssh_dir(monkeypatch, tmp_path):
     directory = tmp_path / ".ssh"
@@ -97,6 +105,107 @@ def test_unreachable_agent_hint_matches_platform(monkeypatch, ssh_dir, os_name, 
     monkeypatch.setattr(ssh.os, "name", os_name)
 
     assert hint in (ssh.SshCheck().run().fix_hint or "")
+
+
+def _service(monkeypatch, output, returncode=0):
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        assert args[:4] == ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
+        assert "Get-Service ssh-agent" in args[-1]
+        assert kwargs["timeout"] == 5
+        return subprocess.CompletedProcess(args, returncode, output, "")
+
+    monkeypatch.setattr(ssh.os, "name", "nt")
+    monkeypatch.setattr(ssh.subprocess, "run", run)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("output", "note"),
+    [
+        ("Disabled\r\nStopped\r\n", "Windows ssh-agent service is disabled"),
+        ("Manual\nStopped\n", "Windows ssh-agent service is not running (startup type Manual)"),
+    ],
+)
+def test_unreachable_agent_reports_windows_service_state(monkeypatch, ssh_dir, output, note) -> None:
+    (ssh_dir / "id_ed25519").touch()
+    _agent(monkeypatch, 2)
+    calls = _service(monkeypatch, output)
+
+    result = ssh.SshCheck().run()
+
+    assert len(calls) == 1
+    assert result.status is Status.WARN
+    assert result.summary == f"SSH key found (id_ed25519); ssh-agent is not reachable; {note}"
+    assert "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent" in (
+        result.fix_hint or ""
+    )
+    assert "elevated" in (result.fix_hint or "")
+
+
+def test_running_service_points_at_the_client(monkeypatch, ssh_dir) -> None:
+    (ssh_dir / "id_ed25519").touch()
+    _agent(monkeypatch, None)
+    _service(monkeypatch, "Automatic\nRunning\n")
+
+    result = ssh.SshCheck().run()
+
+    assert result.status is Status.WARN
+    assert result.summary.endswith("; Windows ssh-agent service is running")
+    assert "SSH_AUTH_SOCK" in (result.fix_hint or "")
+    assert "Start-Service" not in (result.fix_hint or "")
+
+
+def test_service_state_is_added_when_no_key_exists(monkeypatch, ssh_dir) -> None:
+    _agent(monkeypatch, 2)
+    _service(monkeypatch, "Disabled\nStopped\n")
+
+    result = ssh.SshCheck().run()
+
+    assert result.status is Status.WARN
+    assert "No SSH key" in result.summary
+    assert result.details == ["ssh-agent is not reachable", "Windows ssh-agent service is disabled"]
+    assert "ssh-keygen -t ed25519" in (result.fix_hint or "")
+    assert "Start-Service ssh-agent" in (result.fix_hint or "")
+
+
+@pytest.mark.parametrize(("output", "returncode"), [("", 1), ("Disabled\n", 0)])
+def test_unreadable_service_keeps_generic_hint(monkeypatch, ssh_dir, output, returncode) -> None:
+    (ssh_dir / "id_ed25519").touch()
+    _agent(monkeypatch, 2)
+    calls = _service(monkeypatch, output, returncode)
+
+    result = ssh.SshCheck().run()
+
+    assert len(calls) == 1
+    assert result.summary == "SSH key found (id_ed25519); ssh-agent is not reachable"
+    assert "Start-Service ssh-agent" in (result.fix_hint or "")
+
+
+@pytest.mark.parametrize("error", [OSError("no powershell"), subprocess.TimeoutExpired("powershell", 5)])
+def test_service_query_errors_are_ignored(monkeypatch, ssh_dir, error) -> None:
+    (ssh_dir / "id_ed25519").touch()
+    _agent(monkeypatch, 2)
+    monkeypatch.setattr(ssh.os, "name", "nt")
+
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(ssh.subprocess, "run", fail)
+
+    assert ssh.SshCheck().run().summary == "SSH key found (id_ed25519); ssh-agent is not reachable"
+
+
+@pytest.mark.parametrize(("os_name", "code"), [("nt", 0), ("nt", 1), ("posix", 2), ("posix", None)])
+def test_service_is_only_queried_for_unreachable_windows_agent(monkeypatch, ssh_dir, os_name, code) -> None:
+    (ssh_dir / "id_ed25519").touch()
+    _agent(monkeypatch, code)
+    monkeypatch.setattr(ssh.os, "name", os_name)
+    monkeypatch.setattr(ssh.subprocess, "run", lambda *a, **kw: pytest.fail("unexpected service query"))
+
+    ssh.SshCheck().run()
 
 
 def test_missing_openssh_is_informational(monkeypatch, ssh_dir) -> None:
