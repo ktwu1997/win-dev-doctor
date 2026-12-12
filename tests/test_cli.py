@@ -1068,3 +1068,21 @@ def test_check_missing_category_matches_no_checks_error(monkeypatch) -> None:
     result = runner.invoke(app, ["check", "--category", "absent"])
     assert result.exit_code == 1
     assert "No matching checks" in result.output
+
+
+def test_init_creates_wdd_toml(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+    result = runner.invoke(app, ["init"])
+    assert result.exit_code == 0, result.output
+    content = (tmp_path / ".wdd.toml").read_text(encoding="utf-8")
+    assert "python_launcher" in content
+    assert "ruff_tool" in content
+
+
+def test_init_refuses_overwrite_without_force(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".wdd.toml").write_text("[wdd]\nchecks = []\n", encoding="utf-8")
+    result = runner.invoke(app, ["init"])
+    assert result.exit_code == 1
+    assert "already exists" in result.output
