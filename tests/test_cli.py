@@ -1086,3 +1086,12 @@ def test_init_refuses_overwrite_without_force(tmp_path, monkeypatch) -> None:
     result = runner.invoke(app, ["init"])
     assert result.exit_code == 1
     assert "already exists" in result.output
+
+
+def test_fix_interactive_declines_all(monkeypatch) -> None:
+    called = []
+    monkeypatch.setattr("win_dev_doctor.cli._run_fix_flow", lambda **kw: called.append(kw))
+    result = runner.invoke(app, ["fix", "--interactive"], input="n\nn\n")
+    assert result.exit_code == 0, result.output
+    assert "No fixes selected" in result.output
+    assert called == []
