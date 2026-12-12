@@ -2,6 +2,26 @@
 
 All notable changes to `win-dev-doctor` are documented in this file.
 
+## [0.4.6] - 2026-12-12
+
+### Added
+- **CLI & Reporting:**
+  - `wdd check --category` (`-c`) to filter checks by category (`#379`), `--parallel` for bounded concurrent execution (`#376`), and `--deep` opt-in checks.
+  - `wdd completion powershell|pwsh|bash` shell completion generator (`#390`).
+  - `wdd kill --name` with `--dry-run` preview and PID reuse protection (`#399`).
+  - `wdd ports --docker` to map listening TCP ports to Docker containers (`#391`), plus `--verbose` (`-v`) redacted command previews (`#400`).
+  - SARIF diagnostic export (`#383`), stale workspace build directory scanner (`#401`).
+- **MCP Server & Clients:**
+  - `win-dev-doctor://report` (Markdown) and `win-dev-doctor://path` (JSON) MCP resources (`#394`).
+  - MCP check progress notifications (`notifications/progress`) and per-check durations (`#395`).
+  - Opt-in MCP client registration tool (`#402`) and setup support for **Windsurf, Zed, and Cline** (`#396`).
+- **35+ New Diagnostics:**
+  - Windows system & environment: `dev_drive`, `pending_reboot`, `clock_sync`, `virtualization`, `onedrive`, `recent_crashes`, `temp_bloat`, `browser_caches`, `powershell_policy`, `encoding`.
+  - Toolchains & package managers: `winget`, `scoop`, `ruby`, `conda`, `python_env`, `pipx_tool`, `poetry_tool`, `dotnet`, `msvc`, `cpp_tools`, `java_android`, `xcode_clt`, `homebrew`, `docker`, `local_dbs`, `ide_cli`, `deno`, `fnm`, `eza`, `zoxide`, `starship`, `httpie`, `helm`, `kubectl`, `uv_tool`, `php_env`, `postgres`, `jvm_build`, `cloud_cli`, `task_runner`.
+
+### Fixed
+- Decode localized Windows diagnostic output (`#377`) and improve Git signing checks (`#380`).
+
 ## [0.4.5] - 2026-12-11 (1-Week Anniversary Release)
 
 ### Added
