@@ -189,7 +189,7 @@ With `--json --yes`, the command also cleans the selected caches and reports
 
 [![win-dev-doctor MCP server](https://glama.ai/mcp/servers/reillywalter/win-dev-doctor/badge)](https://glama.ai/mcp/servers/reillywalter/win-dev-doctor)
 
-Run `wdd mcp` to start a zero-dependency stdio MCP server exposing `run_health_check`, `inspect_path`, `list_ports`, `kill_port`, `scan_caches`, `clean_caches`, `preview_fixes`, and `generate_report`. You can also browse its tools and score on [Glama](https://glama.ai/mcp/servers/reillywalter/win-dev-doctor).
+Run `wdd mcp` to start a zero-dependency stdio MCP server exposing `run_health_check`, `inspect_path`, `list_ports`, `kill_port`, `scan_caches`, `clean_caches`, `preview_fixes`, `fix_environment`, `rollback_last_fix`, `generate_report`, and `setup_mcp_client`. You can also browse its tools and score on [Glama](https://glama.ai/mcp/servers/reillywalter/win-dev-doctor).
 
 Auto-configure **Claude Desktop, Claude Code, Cursor, or VS Code** in one command (creates a `.bak` backup before editing), or inspect detected configs with `wdd config`:
 

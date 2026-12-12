@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from win_dev_doctor import mcp_server, mcp_setup
+from win_dev_doctor import fixer, mcp_server, mcp_setup
 from win_dev_doctor.mcp_server import handle_jsonrpc_message, serve_stdio
 from win_dev_doctor.models import CheckResult, Status
 
@@ -277,3 +277,153 @@ def test_setup_requires_supported_client_and_boolean_dry_run() -> None:
     assert mcp_server.call_mcp_tool("setup_mcp_client", {"client": "claude-code", "dry_run": "false"})[
         "isError"
     ]
+
+
+def _call_tool(name: str, arguments: dict | None = None) -> dict:
+    request = {"name": name, "arguments": arguments or {}}
+    response = handle_jsonrpc_message({"jsonrpc": "2.0", "id": 40, "method": "tools/call", "params": request})
+    assert response is not None
+    return response["result"]
+
+
+def test_rollback_last_fix_tool_is_listed_as_destructive() -> None:
+    tools_resp = handle_jsonrpc_message({"jsonrpc": "2.0", "id": 41, "method": "tools/list"})
+    assert tools_resp is not None
+    by_name = {tool["name"]: tool for tool in tools_resp["result"]["tools"]}
+    tool = by_name["rollback_last_fix"]
+    assert tool["annotations"] == {"readOnlyHint": False, "destructiveHint": True}
+    assert tool["inputSchema"] == {"type": "object", "properties": {}}
+
+
+def test_rollback_last_fix_reports_restored_backup(monkeypatch, tmp_path) -> None:
+    backup = tmp_path / "backup-20261212T101500Z.json"
+    monkeypatch.setattr(mcp_server, "rollback_last_fix", lambda: backup)
+    result = _call_tool("rollback_last_fix")
+    assert not result["isError"]
+    assert json.loads(result["content"][0]["text"]) == {"restored": True, "backup_path": str(backup)}
+
+
+def test_rollback_last_fix_without_backup_is_not_an_error(monkeypatch) -> None:
+    monkeypatch.setattr(mcp_server, "rollback_last_fix", lambda: None)
+    result = _call_tool("rollback_last_fix")
+    assert not result["isError"]
+    assert json.loads(result["content"][0]["text"]) == {
+        "restored": False,
+        "backup_path": None,
+        "message": "No backups found to roll back.",
+    }
+
+
+def test_rollback_last_fix_failure_is_a_tool_error(monkeypatch) -> None:
+    def fail() -> None:
+        raise RuntimeError("User PATH registry editing is only supported on Windows.")
+
+    monkeypatch.setattr(mcp_server, "rollback_last_fix", fail)
+    result = _call_tool("rollback_last_fix")
+    assert result["isError"]
+    assert result["content"][0]["text"] == "User PATH registry editing is only supported on Windows."
+
+
+def _fake_fix_summary(**overrides) -> fixer.FixSummary:
+    summary = fixer.FixSummary(
+        path_plan=fixer.PathFixPlan(
+            raw_before=r"C:\gone;C:\tools;C:\tools",
+            raw_after=r"C:\tools",
+            removed_missing=[r"C:\gone"],
+            removed_duplicates=[r"C:\tools"],
+        ),
+        git_plan=fixer.GitFixPlan(changes={"core.longpaths": (None, "true")}),
+    )
+    for key, value in overrides.items():
+        setattr(summary, key, value)
+    return summary
+
+
+_EXPECTED_PLANS = {
+    "path_plan": {
+        "has_changes": True,
+        "removed_missing": [r"C:\gone"],
+        "removed_duplicates": [r"C:\tools"],
+    },
+    "git_plan": {"has_changes": True, "changes": {"core.longpaths": {"from": None, "to": "true"}}},
+}
+
+
+def _record_apply_fixes(monkeypatch, summary: fixer.FixSummary) -> list[dict]:
+    calls: list[dict] = []
+
+    def fake_apply_fixes(**kwargs):
+        calls.append(kwargs)
+        return summary
+
+    monkeypatch.setattr(mcp_server, "apply_fixes", fake_apply_fixes)
+    return calls
+
+
+def test_fix_environment_tool_is_listed_as_destructive_with_dry_run_default() -> None:
+    tools_resp = handle_jsonrpc_message({"jsonrpc": "2.0", "id": 42, "method": "tools/list"})
+    assert tools_resp is not None
+    by_name = {tool["name"]: tool for tool in tools_resp["result"]["tools"]}
+    tool = by_name["fix_environment"]
+    assert tool["annotations"] == {"readOnlyHint": False, "destructiveHint": True}
+    properties = tool["inputSchema"]["properties"]
+    assert {name: spec["type"] for name, spec in properties.items()} == {
+        "dry_run": "boolean",
+        "fix_path": "boolean",
+        "fix_git": "boolean",
+    }
+    assert "default: true" in properties["dry_run"]["description"]
+    assert "required" not in tool["inputSchema"]
+
+
+def test_fix_environment_defaults_to_dry_run(monkeypatch) -> None:
+    calls = _record_apply_fixes(monkeypatch, _fake_fix_summary())
+    result = _call_tool("fix_environment")
+    assert not result["isError"]
+    assert calls == [{"dry_run": True, "fix_path": True, "fix_git": True}]
+    assert json.loads(result["content"][0]["text"]) == {
+        "dry_run": True,
+        "applied": False,
+        "backup_path": None,
+        **_EXPECTED_PLANS,
+    }
+
+
+def test_fix_environment_applies_and_returns_backup_path(monkeypatch, tmp_path) -> None:
+    backup = tmp_path / "backup-20261212T101500Z.json"
+    calls = _record_apply_fixes(monkeypatch, _fake_fix_summary(applied=True, backup_file=backup))
+    result = _call_tool("fix_environment", {"dry_run": False})
+    assert not result["isError"]
+    assert calls == [{"dry_run": False, "fix_path": True, "fix_git": True}]
+    assert json.loads(result["content"][0]["text"]) == {
+        "dry_run": False,
+        "applied": True,
+        "backup_path": str(backup),
+        **_EXPECTED_PLANS,
+    }
+
+
+def test_fix_environment_passes_fix_flags_through(monkeypatch) -> None:
+    calls = _record_apply_fixes(monkeypatch, _fake_fix_summary(path_plan=None, git_plan=None))
+    result = _call_tool("fix_environment", {"dry_run": False, "fix_path": False, "fix_git": False})
+    assert calls == [{"dry_run": False, "fix_path": False, "fix_git": False}]
+    payload = json.loads(result["content"][0]["text"])
+    assert payload["path_plan"] is None
+    assert payload["git_plan"] is None
+    assert payload["applied"] is False
+    assert payload["backup_path"] is None
+
+
+@pytest.mark.parametrize("arguments", [{"dry_run": "false"}, {"fix_path": "no"}, {"fix_git": 0}])
+def test_fix_environment_rejects_non_boolean_flags(monkeypatch, arguments) -> None:
+    calls = _record_apply_fixes(monkeypatch, _fake_fix_summary())
+    result = _call_tool("fix_environment", arguments)
+    assert result["isError"]
+    assert calls == []
+
+
+def test_preview_fixes_stays_a_dry_run_with_same_shape(monkeypatch) -> None:
+    calls = _record_apply_fixes(monkeypatch, _fake_fix_summary())
+    result = _call_tool("preview_fixes", {"dry_run": False})
+    assert calls == [{"dry_run": True, "fix_path": True, "fix_git": True}]
+    assert json.loads(result["content"][0]["text"]) == {"dry_run": True, **_EXPECTED_PLANS}

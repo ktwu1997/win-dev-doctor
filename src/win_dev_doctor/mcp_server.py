@@ -13,7 +13,7 @@ from win_dev_doctor import __version__
 from win_dev_doctor.checks.caches import clean_cache_dir, format_bytes, scan_caches
 from win_dev_doctor.checks.path_health import inspect_path
 from win_dev_doctor.checks.ports import kill_port, list_listening_ports
-from win_dev_doctor.fixer import apply_fixes
+from win_dev_doctor.fixer import FixSummary, apply_fixes, rollback_last_fix
 from win_dev_doctor.mcp_setup import CLIENTS, configure_client
 from win_dev_doctor.registry import discover_checks
 from win_dev_doctor.reporter import render_html_report, render_markdown_report
@@ -172,6 +172,41 @@ MCP_TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "fix_environment",
+        "title": "Apply Safe PATH & Git Fixes",
+        "annotations": {"readOnlyHint": False, "destructiveHint": True},
+        "description": (
+            "Clean up missing/duplicate user PATH entries and apply recommended Windows Git settings "
+            "(defaults to dry_run=true for safety; applying writes a backup for rollback_last_fix)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "dry_run": {
+                    "type": "boolean",
+                    "description": "Preview only without changing PATH or Git config (default: true).",
+                },
+                "fix_path": {
+                    "type": "boolean",
+                    "description": "Include user PATH cleanup (default: true).",
+                },
+                "fix_git": {
+                    "type": "boolean",
+                    "description": "Include recommended Git config changes (default: true).",
+                },
+            },
+        },
+    },
+    {
+        "name": "rollback_last_fix",
+        "title": "Roll Back Last PATH & Git Fix",
+        "annotations": {"readOnlyHint": False, "destructiveHint": True},
+        "description": (
+            "Restore user PATH and Git settings from the most recent backup written by `wdd fix`."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "generate_report",
         "title": "Generate Diagnostic Report",
         "annotations": {"readOnlyHint": False, "destructiveHint": False},
@@ -225,6 +260,24 @@ MCP_TOOLS: list[dict[str, Any]] = [
 def _text_result(payload: Any, *, is_error: bool = False) -> dict[str, Any]:
     text = payload if isinstance(payload, str) else json.dumps(payload, indent=2)
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
+
+
+def _fix_plans(outcome: FixSummary) -> dict[str, Any]:
+    return {
+        "path_plan": {
+            "has_changes": outcome.path_plan.has_changes,
+            "removed_missing": outcome.path_plan.removed_missing,
+            "removed_duplicates": outcome.path_plan.removed_duplicates,
+        }
+        if outcome.path_plan
+        else None,
+        "git_plan": {
+            "has_changes": outcome.git_plan.has_changes,
+            "changes": {k: {"from": old, "to": new} for k, (old, new) in outcome.git_plan.changes.items()},
+        }
+        if outcome.git_plan
+        else None,
+    }
 
 
 def call_mcp_tool(
@@ -348,26 +401,29 @@ def call_mcp_tool(
         fix_path = bool(args.get("fix_path", True))
         fix_git = bool(args.get("fix_git", True))
         outcome = apply_fixes(dry_run=True, fix_path=fix_path, fix_git=fix_git)
+        return _text_result({"dry_run": True, **_fix_plans(outcome)})
+
+    if name == "fix_environment":
+        flags = {key: args.get(key, True) for key in ("dry_run", "fix_path", "fix_git")}
+        if not all(isinstance(value, bool) for value in flags.values()):
+            return _text_result("dry_run, fix_path and fix_git must be boolean values.", is_error=True)
+        outcome = apply_fixes(**flags)
         return _text_result(
             {
-                "dry_run": True,
-                "path_plan": {
-                    "has_changes": outcome.path_plan.has_changes,
-                    "removed_missing": outcome.path_plan.removed_missing,
-                    "removed_duplicates": outcome.path_plan.removed_duplicates,
-                }
-                if outcome.path_plan
-                else None,
-                "git_plan": {
-                    "has_changes": outcome.git_plan.has_changes,
-                    "changes": {
-                        k: {"from": old, "to": new} for k, (old, new) in outcome.git_plan.changes.items()
-                    },
-                }
-                if outcome.git_plan
-                else None,
+                "dry_run": flags["dry_run"],
+                "applied": outcome.applied,
+                "backup_path": str(outcome.backup_file) if outcome.backup_file is not None else None,
+                **_fix_plans(outcome),
             }
         )
+
+    if name == "rollback_last_fix":
+        restored = rollback_last_fix()
+        if restored is None:
+            return _text_result(
+                {"restored": False, "backup_path": None, "message": "No backups found to roll back."}
+            )
+        return _text_result({"restored": True, "backup_path": str(restored)})
 
     if name == "generate_report":
         fmt = str(args.get("format", "md")).strip().lower()
