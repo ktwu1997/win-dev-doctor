@@ -10,6 +10,7 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from win_dev_doctor import __version__
 from win_dev_doctor.models import CheckResult, Status
@@ -24,6 +25,38 @@ def redact_text(text: str, username: str) -> str:
 
 def _clean(text: str, username: str, *, redact: bool) -> str:
     return redact_text(text, username) if redact else text
+
+
+def render_sarif_report(results: list[CheckResult], *, location: Path | None = None) -> str:
+    """Render warnings and failures as a SARIF 2.1.0 report."""
+    levels = {Status.WARN: "warning", Status.FAIL: "error"}
+    rules = []
+    findings = []
+    username = getpass.getuser()
+    for result in results:
+        if result.status not in levels:
+            continue
+        rules.append({"id": result.check_id, "shortDescription": {"text": result.name}})
+        finding: dict[str, Any] = {
+            "ruleId": result.check_id,
+            "level": levels[result.status],
+            "message": {"text": redact_text(result.summary, username)},
+        }
+        if location is not None:
+            finding["locations"] = [{"physicalLocation": {
+                "artifactLocation": {"uri": quote(location.as_posix())},
+                "region": {"startLine": 1},
+            }}]
+        findings.append(finding)
+
+    return json.dumps({
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {"driver": {"name": "win-dev-doctor", "version": __version__, "rules": rules}},
+            "results": findings,
+        }],
+    }, indent=2)
 
 
 def render_markdown_report(results: list[CheckResult], *, redact: bool = True) -> str:

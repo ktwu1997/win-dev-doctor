@@ -80,6 +80,10 @@ the file to a JSON Schema (Draft 2020-12) validator. The same schema accepts
 both `wdd check --json` (including `--benchmark`) and `wdd path --json`
 (including `--all`).
 
+For SARIF 2.1.0 warnings and failures, run `wdd check --format sarif > wdd.sarif`.
+For GitHub code scanning annotations, add `--sarif-location` with an existing
+repository-relative file that owns the check, such as its checked-in workflow.
+
 Save a report before and after an environment change, then compare the two:
 
 ```powershell

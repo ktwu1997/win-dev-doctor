@@ -27,7 +27,12 @@ from win_dev_doctor.mcp_setup import CLIENTS, configure_client, detect_installed
 from win_dev_doctor.models import CheckResult, Status
 from win_dev_doctor.path_snapshot import collect_path_snapshot, diff_snapshot, export_snapshot
 from win_dev_doctor.registry import discover_checks
-from win_dev_doctor.reporter import export_diagnostic_bundle, render_html_report, render_markdown_report
+from win_dev_doctor.reporter import (
+    export_diagnostic_bundle,
+    render_html_report,
+    render_markdown_report,
+    render_sarif_report,
+)
 from win_dev_doctor.schemas import REPORT_SCHEMA
 from win_dev_doctor.workspace_bloat import remove_workspace_cache, scan_workspace
 
@@ -176,6 +181,14 @@ def check(
         bool,
         typer.Option("--json", help="Emit machine-readable JSON output."),
     ] = False,
+    report_format: Annotated[
+        str,
+        typer.Option("--format", help="Output format: table or sarif."),
+    ] = "table",
+    sarif_location: Annotated[
+        str | None,
+        typer.Option("--sarif-location", help="Repository-relative annotation file for SARIF results."),
+    ] = None,
     strict: Annotated[
         bool,
         typer.Option(
@@ -204,6 +217,21 @@ def check(
     ] = False,
 ) -> None:
     """Run all Windows developer health checks."""
+    format_mode = report_format.strip().lower()
+    if format_mode not in ("table", "sarif"):
+        raise typer.BadParameter("Choose table or sarif.", param_hint="--format")
+    if format_mode == "sarif" and json_out:
+        raise typer.BadParameter("Choose either --json or --format sarif.", param_hint="--format")
+    location = None
+    if sarif_location is not None:
+        if format_mode != "sarif":
+            raise typer.BadParameter("Requires --format sarif.", param_hint="--sarif-location")
+        location = Path(sarif_location.replace("\\", "/"))
+        if location.is_absolute() or location.drive or ".." in location.parts or not location.is_file():
+            raise typer.BadParameter(
+                "Use an existing repository-relative file.", param_hint="--sarif-location"
+            )
+
     sort_mode = sort_by.strip().lower()
     if sort_mode not in _VALID_SORT_MODES:
         raise typer.BadParameter(
@@ -229,6 +257,12 @@ def check(
     timings_ms = [ms for _, ms in pairs]
     counts = {s: sum(1 for r in results if r.status == s) for s in Status}
     failed = counts[Status.FAIL] > 0 or (strict and counts[Status.WARN] > 0)
+
+    if format_mode == "sarif":
+        typer.echo(render_sarif_report(results, location=location))
+        if strict and failed:
+            raise typer.Exit(code=1)
+        return
 
     if json_out:
         payload = []
