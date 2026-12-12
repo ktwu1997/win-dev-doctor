@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from win_dev_doctor.checks import rust
 from win_dev_doctor.models import Status
@@ -110,6 +113,92 @@ def test_unreadable_version_warns(tmp_path: Path, monkeypatch) -> None:
     assert result.status is Status.WARN
     assert "could not be read" in result.summary
     assert "rustup default stable" in (result.fix_hint or "")
+
+
+def _rustup(monkeypatch, toolchain: str | None, *, returncode: int = 0) -> list[list[str]]:
+    calls: list[list[str]] = []
+
+    def fake_run(args, **kwargs):
+        calls.append(list(args))
+        assert args == ["rustup", "show", "active-toolchain"]
+        return subprocess.CompletedProcess(args, returncode, stdout=toolchain or "", stderr="")
+
+    monkeypatch.setattr(rust.subprocess, "run", fake_run)
+    return calls
+
+
+def _ok_rust_with_rustup(tmp_path: Path, monkeypatch) -> None:
+    bin_dir = _cargo_home(tmp_path, monkeypatch)
+    monkeypatch.setattr(rust.shutil, "which", _which("rustc", "cargo", "rustup"))
+    _versions(monkeypatch)
+    monkeypatch.setenv("PATH", str(bin_dir))
+
+
+@pytest.mark.parametrize(
+    "toolchain",
+    [
+        "stable-x86_64-pc-windows-msvc (default)",
+        "stable-aarch64-pc-windows-msvc (default)",
+        "nightly-2024-11-01-i686-pc-windows-msvc (overridden by '/work/rust-toolchain.toml')",
+        "stable-x86_64-unknown-linux-gnu (default)",
+    ],
+)
+def test_non_windows_gnu_active_toolchain_is_ok(tmp_path: Path, monkeypatch, toolchain: str) -> None:
+    _ok_rust_with_rustup(tmp_path, monkeypatch)
+    calls = _rustup(monkeypatch, toolchain + "\n")
+
+    result = rust.RustCheck().run()
+
+    assert calls == [["rustup", "show", "active-toolchain"]]
+    assert result.status is Status.OK
+    assert f"Active toolchain: {toolchain.split()[0]}" in result.details
+
+
+@pytest.mark.parametrize(
+    ("toolchain", "msvc_toolchain"),
+    [
+        ("stable-x86_64-pc-windows-gnu (default)", "stable-x86_64-pc-windows-msvc"),
+        (
+            "nightly-2024-11-01-aarch64-pc-windows-gnullvm (default)",
+            "nightly-2024-11-01-aarch64-pc-windows-msvc",
+        ),
+    ],
+)
+def test_windows_gnu_active_toolchain_warns(
+    tmp_path: Path, monkeypatch, toolchain: str, msvc_toolchain: str
+) -> None:
+    _ok_rust_with_rustup(tmp_path, monkeypatch)
+    _rustup(monkeypatch, toolchain + "\n")
+
+    result = rust.RustCheck().run()
+
+    assert result.status is Status.WARN
+    assert "not MSVC" in result.summary
+    assert f"Active toolchain: {toolchain.split()[0]}" in result.details
+    assert f"rustup default {msvc_toolchain}" in (result.fix_hint or "")
+
+
+def test_unreadable_active_toolchain_keeps_ok(tmp_path: Path, monkeypatch) -> None:
+    _ok_rust_with_rustup(tmp_path, monkeypatch)
+    _rustup(monkeypatch, None, returncode=1)
+
+    result = rust.RustCheck().run()
+
+    assert result.status is Status.OK
+    assert not any(line.startswith("Active toolchain") for line in result.details)
+
+
+def test_without_rustup_active_toolchain_is_not_queried(tmp_path: Path, monkeypatch) -> None:
+    bin_dir = _cargo_home(tmp_path, monkeypatch)
+    monkeypatch.setattr(rust.shutil, "which", _which("rustc", "cargo"))
+    _versions(monkeypatch)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    calls = _rustup(monkeypatch, "stable-x86_64-pc-windows-gnu (default)\n")
+
+    result = rust.RustCheck().run()
+
+    assert calls == []
+    assert result.status is Status.OK
 
 
 def test_cargo_bin_dir_defaults_to_home(monkeypatch) -> None:
