@@ -36,7 +36,16 @@ uvx --from win-dev-doctor wdd check
 
 # Or with pip
 pip install win-dev-doctor
+
+# Or with Scoop (installs the standalone wdd.exe)
+scoop bucket add win-dev-doctor https://github.com/reillywalter/win-dev-doctor
+scoop install win-dev-doctor/win-dev-doctor
 ```
+
+The Scoop manifest lives in [`bucket/win-dev-doctor.json`](bucket/win-dev-doctor.json).
+The release workflow updates it with the new version and SHA256 of
+`wdd-windows-amd64.exe` after each `vX.Y.Z` release tag (pre-release tags are skipped).
+Run `scoop update win-dev-doctor` to upgrade.
 
 ## Usage
 

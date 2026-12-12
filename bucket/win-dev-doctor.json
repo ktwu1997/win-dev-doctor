@@ -1,0 +1,25 @@
+{
+    "version": "0.4.6",
+    "description": "Fast, modular CLI & MCP doctor for Windows developers: diagnose PATH, kill stuck ports, check dev config, and reclaim cache space.",
+    "homepage": "https://github.com/reillywalter/win-dev-doctor",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/reillywalter/win-dev-doctor/releases/download/v0.4.6/wdd-windows-amd64.exe#/wdd.exe",
+            "hash": "ebbce377f9b0bc2f7d13969ca6cabbbc00ac5626953ce5a598f9973b30f67213"
+        }
+    },
+    "bin": "wdd.exe",
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/reillywalter/win-dev-doctor/releases/download/v$version/wdd-windows-amd64.exe#/wdd.exe",
+                "hash": {
+                    "url": "$baseurl/SHA256SUMS.txt",
+                    "regex": "$sha256\\s+$basename"
+                }
+            }
+        }
+    }
+}
