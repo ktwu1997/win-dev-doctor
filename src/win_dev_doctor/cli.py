@@ -21,7 +21,12 @@ from win_dev_doctor import __version__
 from win_dev_doctor.check_diff import read_statuses, status_change
 from win_dev_doctor.checks.caches import clean_cache_dir, format_bytes, scan_caches
 from win_dev_doctor.checks.path_health import inspect_path
-from win_dev_doctor.checks.ports import kill_port, list_listening_ports
+from win_dev_doctor.checks.ports import (
+    kill_port,
+    list_listening_ports,
+    list_named_processes,
+    stop_named_processes,
+)
 from win_dev_doctor.fixer import apply_fixes, rollback_last_fix
 from win_dev_doctor.mcp_setup import CLIENTS, configure_client, detect_installed_clients, registration_status
 from win_dev_doctor.models import CheckResult, Status
@@ -497,9 +502,10 @@ def ports(
 @app.command()
 def kill(
     port: Annotated[
-        int,
+        int | None,
         typer.Argument(help="TCP port number whose listening process should be terminated."),
-    ],
+    ] = None,
+    name: Annotated[str | None, typer.Option("--name", help="Match an exact executable name.")] = None,
     force: Annotated[
         bool,
         typer.Option("--force", "-f", help="Force-kill immediately instead of graceful terminate."),
@@ -508,8 +514,35 @@ def kill(
         bool,
         typer.Option("--yes", "-y", help="Skip confirmation prompt."),
     ] = False,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="List matches without stopping them.")] = False,
 ) -> None:
-    """Terminate the process listening on a given TCP port."""
+    """Terminate a process by TCP port or exact executable name."""
+    if (port is None) == (name is None):
+        raise typer.BadParameter("Choose exactly one TCP port or --name.")
+    if name is not None:
+        executable = name.strip()
+        if not executable or any(char in executable for char in "\\/*?[]"):
+            raise typer.BadParameter("Choose an exact executable name.", param_hint="--name")
+        selected = list_named_processes(executable)
+        if not selected:
+            console.print("No matching processes found.")
+            return
+        preview = ", ".join(f"{item.name} (PID {item.pid})" for item in selected)
+        if dry_run:
+            console.print(Text(f"Would stop {preview}"))
+            return
+        if not yes and not typer.confirm(f"Stop {preview}?", default=False):
+            console.print("Aborted.")
+            return
+        stopped, errors = stop_named_processes(selected, force=force)
+        for item in stopped:
+            console.print(Text(f"Stopped {item.name} (PID {item.pid})"))
+        for error in errors:
+            console.print(Text(f"Error: {error}", style="red"))
+        if errors:
+            raise typer.Exit(code=1)
+        return
+
     matches = list_listening_ports(port_filter=port)
     if not matches:
         console.print(f"[yellow]Nothing is listening on port {port}.[/yellow]")
@@ -518,6 +551,9 @@ def kill(
     unique_procs = {(m.pid, m.process_name) for m in matches}
     proc_summary = ", ".join(f"{name} (PID {pid})" for pid, name in sorted(unique_procs))
 
+    if dry_run:
+        console.print(Text(f"Would stop {proc_summary} on port {port}"))
+        return
     if not yes:
         confirmed = typer.confirm(f"Kill {proc_summary} on port {port}?", default=True)
         if not confirmed:

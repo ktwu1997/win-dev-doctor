@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -45,6 +46,58 @@ class PortEntry:
     exe: str
     cmdline: str
     command_preview: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class NamedProcess:
+    pid: int
+    name: str
+    created: float
+
+
+def list_named_processes(name: str) -> list[NamedProcess]:
+    """Take a snapshot of processes with an exact executable name."""
+    windows = sys.platform == "win32"
+    wanted = name.casefold().removesuffix(".exe") if windows else name
+    matches = []
+    for process in psutil.process_iter(["name", "create_time"]):
+        if process.pid <= 4 or process.pid == os.getpid():
+            continue
+        info = process.info
+        actual, created = info.get("name"), info.get("create_time")
+        if not actual or created is None:
+            continue
+        candidate = actual.casefold().removesuffix(".exe") if windows else actual
+        if candidate == wanted:
+            matches.append(NamedProcess(process.pid, actual, created))
+    return sorted(matches, key=lambda item: item.pid)
+
+
+def stop_named_processes(
+    matches: list[NamedProcess], *, force: bool = False
+) -> tuple[list[NamedProcess], list[str]]:
+    """Stop only the process instances shown in the preview."""
+    stopped, errors = [], []
+    for item in matches:
+        if item.pid <= 4 or item.pid == os.getpid():
+            errors.append(f"Refused to stop protected PID {item.pid}")
+            continue
+        try:
+            process = psutil.Process(item.pid)
+            if process.create_time() != item.created:
+                errors.append(f"PID {item.pid} changed since preview")
+                continue
+            if force:
+                process.kill()
+            else:
+                process.terminate()
+            process.wait(timeout=3)
+            stopped.append(item)
+        except psutil.NoSuchProcess:
+            continue
+        except (psutil.AccessDenied, psutil.TimeoutExpired, OSError) as exc:
+            errors.append(f"PID {item.pid} ({item.name}): {exc}")
+    return stopped, errors
 
 
 def _command_preview(arguments: list[str]) -> str:
