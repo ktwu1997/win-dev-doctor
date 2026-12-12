@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
 from win_dev_doctor.checks import powershell_policy
@@ -29,7 +31,31 @@ def test_effective_policy_and_powershell_7_fallback(monkeypatch, policy, status)
         return policy
 
     monkeypatch.setattr(powershell_policy, "_probe_tool", probe)
+    monkeypatch.setattr(powershell_policy, "_profile_details", lambda _: ("No profile", False))
     assert powershell_policy.PowerShellPolicyCheck().run().status is status
+
+
+@pytest.mark.parametrize("profile_size", [None, 128, 64 * 1024, 64 * 1024 + 1024])
+def test_current_user_profile_inspection(monkeypatch, tmp_path, profile_size) -> None:
+    executable = "C:/tools/powershell.exe"
+    profile = tmp_path / "profil-书.ps1"
+    if profile_size is not None:
+        profile.write_bytes(b"#" * profile_size)
+
+    def run(args, **kwargs):
+        assert args[:4] == [executable, "-NoProfile", "-NonInteractive", "-Command"]
+        assert "$PROFILE.CurrentUserCurrentHost" in args[4]
+        assert kwargs["timeout"] == 3
+        return subprocess.CompletedProcess(args, 0, stdout=f"{profile}\n".encode())
+
+    monkeypatch.setattr(powershell_policy.sys, "platform", "win32")
+    monkeypatch.setattr(powershell_policy.shutil, "which", {"powershell.exe": executable}.get)
+    monkeypatch.setattr(powershell_policy, "_probe_tool", lambda *_: "RemoteSigned")
+    monkeypatch.setattr(powershell_policy.subprocess, "run", run)
+    result = powershell_policy.PowerShellPolicyCheck().run()
+    assert result.status is (Status.WARN if profile_size and profile_size > 64 * 1024 else Status.OK)
+    assert "profile" in result.details[0]
+    assert str(profile) not in result.details[0]
 
 
 def test_powershell_check_is_discovered() -> None:
