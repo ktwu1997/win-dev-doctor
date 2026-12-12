@@ -829,3 +829,35 @@ def test_tui_quits_on_q() -> None:
 def test_mcp_invalid_transport_exits_2() -> None:
     result = runner.invoke(app, ["mcp", "--transport", "grpc"])
     assert result.exit_code == 2
+
+
+@pytest.mark.parametrize("option", ["--category", "-c"])
+def test_check_filters_category_before_running_checks(monkeypatch, option) -> None:
+    def skipped():
+        pytest.fail("check from a different category was run")
+
+    checks = [
+        SimpleNamespace(category="runtime", run=skipped),
+        SimpleNamespace(
+            category="toolchain",
+            run=lambda: CheckResult("supported", "Supported", "toolchain", Status.OK, "ready"),
+        ),
+    ]
+
+    def discover(selected):
+        assert selected == ["supported", "other"]
+        return checks
+
+    monkeypatch.setattr("win_dev_doctor.cli.discover_checks", discover)
+    result = runner.invoke(app, ["check", option, " Toolchain ", "--only", "supported,other", "--json"])
+    assert result.exit_code == 0, result.output
+    assert [item["id"] for item in json.loads(result.output)] == ["supported"]
+
+
+def test_check_missing_category_matches_no_checks_error(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "win_dev_doctor.cli.discover_checks", lambda selected: [SimpleNamespace(category="runtime")]
+    )
+    result = runner.invoke(app, ["check", "--category", "absent"])
+    assert result.exit_code == 1
+    assert "No matching checks" in result.output
