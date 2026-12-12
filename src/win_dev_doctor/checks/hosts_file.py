@@ -1,4 +1,4 @@
-"""Check localhost DNS resolution and detect suspicious duplicate entries in the hosts file."""
+"""Check localhost DNS resolution and detect suspicious, duplicate or malformed hosts file entries."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from pathlib import Path
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
 
 _LOOPBACK_HOSTS = frozenset({"localhost"})
+_MAX_MALFORMED_DETAILS = 5
 
 
 def default_hosts_path() -> Path:
@@ -36,6 +37,19 @@ def parse_hosts_entries(content: str) -> list[tuple[str, list[str]]]:
         hosts = [host.lower() for host in parts[1:]]
         entries.append((ip, hosts))
     return entries
+
+
+def find_malformed_hosts_lines(content: str) -> list[tuple[int, str]]:
+    """Return `(line_number, text)` for active lines without a hostname or with an invalid IP."""
+    malformed: list[tuple[int, str]] = []
+    for line_number, raw_line in enumerate(content.splitlines(), start=1):
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) < 2 or _ip_family(parts[0]) is None:
+            malformed.append((line_number, line))
+    return malformed
 
 
 def _ip_family(ip: str) -> int | None:
@@ -92,7 +106,9 @@ class HostsFileCheck(BaseCheck):
     id = "hosts-file"
     name = "Hosts File & Localhost"
     category = "runtime"
-    description = "Verify localhost resolution and check the hosts file for duplicate or suspicious entries."
+    description = (
+        "Verify localhost resolution and check the hosts file for duplicate, malformed or suspicious entries."
+    )
     order = 62
 
     def run(self) -> CheckResult:
@@ -123,9 +139,11 @@ class HostsFileCheck(BaseCheck):
             else:
                 details.append(f"localhost resolved cleanly to {', '.join(resolved_ips)}")
 
+        duplicates: dict[str, list[str]] = {}
+        malformed: list[tuple[int, str]] = []
         hosts_path = default_hosts_path()
         try:
-            content = hosts_path.read_text(encoding="utf-8", errors="replace")
+            content = hosts_path.read_text(encoding="utf-8-sig", errors="replace")
         except OSError as exc:
             details.append(f"Could not read {hosts_path}: {exc}")
             if status == Status.OK:
@@ -146,11 +164,29 @@ class HostsFileCheck(BaseCheck):
                 for host, ips in sorted(duplicates.items()):
                     details.append(f"Duplicate hosts entry for '{host}': {', '.join(ips)}")
                 fix_hints.append(f"Deduplicate repeated hostnames in {hosts_path}.")
+            malformed = find_malformed_hosts_lines(content)
+            if malformed:
+                if status == Status.OK:
+                    status = Status.WARN
+                for line_number, text in malformed[:_MAX_MALFORMED_DETAILS]:
+                    details.append(f"Malformed hosts entry at line {line_number}: {text}")
+                if len(malformed) > _MAX_MALFORMED_DETAILS:
+                    details.append(
+                        f"... and {len(malformed) - _MAX_MALFORMED_DETAILS} more malformed hosts line(s)"
+                    )
+                fix_hints.append(
+                    f"Fix or comment out malformed lines in {hosts_path} (expected '<IP> <hostname> ...')."
+                )
 
         if status == Status.FAIL:
             summary = "localhost resolution issue detected"
         elif status == Status.WARN:
-            summary = "Duplicate hosts file entries detected"
+            if duplicates and malformed:
+                summary = "Duplicate and malformed hosts file entries detected"
+            elif malformed:
+                summary = "Malformed hosts file entries detected"
+            else:
+                summary = "Duplicate hosts file entries detected"
         elif status == Status.INFO:
             summary = "localhost resolves cleanly (hosts file unreadable)"
         else:
