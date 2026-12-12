@@ -56,6 +56,7 @@ class BaseCheck(ABC):
     category: str = "general"
     description: str = ""
     order: int = 100
+    deep: bool = False
 
     @abstractmethod
     def run(self) -> CheckResult:

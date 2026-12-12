@@ -215,6 +215,10 @@ def check(
             "--strict", "--fail-on-warn", help="Exit with code 1 if any check warns or fails."
         ),
     ] = False,
+    deep: Annotated[
+        bool,
+        typer.Option("--deep", help="Include additional checks, such as the Windows application crash log."),
+    ] = False,
     no_color: Annotated[
         bool,
         typer.Option("--no-color", help="Disable ANSI colors and styling for plain-text logs."),
@@ -265,7 +269,7 @@ def check(
 
     output = Console(color_system=None) if no_color or plain else console
     selected = only.split(",") if only else None
-    checks = discover_checks(selected)
+    checks = discover_checks(selected, include_deep=True) if deep else discover_checks(selected)
     if not checks:
         output.print("[red]No matching checks found.[/red] Run `wdd list` to see available IDs.")
         raise typer.Exit(code=1)
