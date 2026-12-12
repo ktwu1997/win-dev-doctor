@@ -122,6 +122,47 @@ def test_mcp_stdio_loop() -> None:
     assert lines[1]["error"]["code"] == -32601
 
 
+def test_advertises_markdown_report_and_path_resources() -> None:
+    response = handle_jsonrpc_message({"jsonrpc": "2.0", "id": 100, "method": "resources/list"})
+    resources = {entry["uri"]: entry["mimeType"] for entry in response["result"]["resources"]}
+    assert resources == {
+        "wdd://report": "application/json",
+        "win-dev-doctor://report": "text/markdown",
+        "win-dev-doctor://path": "application/json",
+    }
+
+
+def test_reads_markdown_report_resource(monkeypatch) -> None:
+    check = SimpleNamespace(run=lambda: CheckResult("sample", "Sample", "test", Status.OK, "Check complete"))
+    monkeypatch.setattr("win_dev_doctor.mcp_server.discover_checks", lambda: [check])
+    uri = "win-dev-doctor://report"
+    request = {"jsonrpc": "2.0", "id": 101, "method": "resources/read", "params": {"uri": uri}}
+    resource = handle_jsonrpc_message(request)["result"]["contents"][0]
+    assert resource["uri"] == uri
+    assert resource["mimeType"] == "text/markdown"
+    assert "# win-dev-doctor Report" in resource["text"]
+    assert "Check complete" in resource["text"]
+
+
+def test_reads_path_resource_as_plain_json(monkeypatch) -> None:
+    snapshot = SimpleNamespace(entries=["one"], missing=["missing"], duplicates=[], shadows=[])
+    monkeypatch.setattr("win_dev_doctor.mcp_server.inspect_path", lambda: snapshot)
+    uri = "win-dev-doctor://path"
+    request = {"jsonrpc": "2.0", "id": 102, "method": "resources/read", "params": {"uri": uri}}
+    resource = handle_jsonrpc_message(request)["result"]["contents"][0]
+    assert resource["mimeType"] == "application/json"
+    assert json.loads(resource["text"]) == {
+        "total_entries": 1, "missing": ["missing"], "duplicates": [], "shadows": [],
+    }
+
+
+def test_unknown_resource_uri_is_rejected() -> None:
+    request = {
+        "jsonrpc": "2.0", "id": 103, "method": "resources/read", "params": {"uri": "win-dev-doctor://absent"},
+    }
+    assert handle_jsonrpc_message(request)["error"]["code"] == -32602
+
+
 def test_health_checks_report_progress_and_durations(monkeypatch) -> None:
     first = CheckResult("first", "First", "test", Status.OK, "Complete")
     second = CheckResult("second", "Second", "test", Status.OK, "Complete")

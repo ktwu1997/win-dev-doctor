@@ -20,6 +20,24 @@ from win_dev_doctor.reporter import render_html_report, render_markdown_report
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
+_MCP_RESOURCES = {
+    "wdd://report": {
+        "name": "Diagnostic Report",
+        "description": "Full JSON diagnostic report from win-dev-doctor checks.",
+        "mimeType": "application/json",
+    },
+    "win-dev-doctor://report": {
+        "name": "Markdown Diagnostic Report",
+        "description": "Environment check results and fix hints as Markdown.",
+        "mimeType": "text/markdown",
+    },
+    "win-dev-doctor://path": {
+        "name": "PATH Audit",
+        "description": "Missing PATH entries, duplicates, and shadowed executables as JSON.",
+        "mimeType": "application/json",
+    },
+}
+
 # Each entry supplies a description for discovery and a user message for invocation.
 MCP_PROMPTS = {
     "troubleshoot-port": (
@@ -463,31 +481,29 @@ def handle_jsonrpc_message(
         return {"jsonrpc": "2.0", "id": msg_id, "result": result}
 
     if method == "resources/list":
-        resources = [
-            {
-                "uri": "wdd://report",
-                "name": "Diagnostic Report",
-                "description": "Full JSON diagnostic report from win-dev-doctor checks.",
-                "mimeType": "application/json",
-            }
-        ]
+        resources = [{"uri": uri, **resource} for uri, resource in _MCP_RESOURCES.items()]
         return {"jsonrpc": "2.0", "id": msg_id, "result": {"resources": resources}}
 
     if method == "resources/read":
         uri = params.get("uri") if isinstance(params, dict) else None
-        if uri != "wdd://report":
+        if not isinstance(uri, str) or uri not in _MCP_RESOURCES:
             error = {"code": -32602, "message": "Unknown resource URI"}
             return {"jsonrpc": "2.0", "id": msg_id, "error": error}
-        report = call_mcp_tool("check_environment", {})
+        if uri == "win-dev-doctor://report":
+            text = render_markdown_report([check.run() for check in discover_checks()])
+        elif uri == "win-dev-doctor://path":
+            text = call_mcp_tool("inspect_path")["content"][0]["text"]
+        else:
+            text = json.dumps(call_mcp_tool("run_health_check", {}), indent=2)
         return {
             "jsonrpc": "2.0",
             "id": msg_id,
             "result": {
                 "contents": [
                     {
-                        "uri": "wdd://report",
-                        "mimeType": "application/json",
-                        "text": json.dumps(report, indent=2),
+                        "uri": uri,
+                        "mimeType": _MCP_RESOURCES[uri]["mimeType"],
+                        "text": text,
                     }
                 ]
             },
