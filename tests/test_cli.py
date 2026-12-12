@@ -1017,8 +1017,11 @@ def test_fix_wslconfig_rejects_other_fix_options(monkeypatch, wsl_fix_env, extra
 
     result = runner.invoke(app, ["fix", "--wslconfig", "--yes", *extra])
 
+    import re
+
+    plain_output = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
     assert result.exit_code == 2, result.output
-    assert "--wslconfig" in result.output
+    assert "--wslconfig" in plain_output
     assert wsl_fix_env.calls == []
     assert wsl_fix_env.target.read_text(encoding="utf-8") == "[wsl2]\nmemory=4GB\n"
     assert not wsl_fix_env.backup_dir.exists()
