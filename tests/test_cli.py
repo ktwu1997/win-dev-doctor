@@ -1095,3 +1095,11 @@ def test_fix_interactive_declines_all(monkeypatch) -> None:
     assert result.exit_code == 0, result.output
     assert "No fixes selected" in result.output
     assert called == []
+
+
+def test_list_category_json() -> None:
+    result = runner.invoke(app, ["list", "--category", "toolchain", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert len(data) > 0
+    assert all(item["category"].lower() == "toolchain" for item in data)
