@@ -36,7 +36,7 @@ def test_global_access_denied_falls_back_to_current_process(monkeypatch) -> None
     )
     monkeypatch.setattr(psutil, "net_connections", denied)
     monkeypatch.setattr(ports, "_own_process_connections", lambda: [conn])
-    monkeypatch.setattr(ports, "_describe_pid", lambda pid: ("test", "", ""))
+    monkeypatch.setattr(ports, "_describe_pid", lambda pid: ("test", "", "", ""))
 
     entries = ports.list_listening_ports(port_filter=45678)
 

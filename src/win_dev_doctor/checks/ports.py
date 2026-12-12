@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -29,6 +30,8 @@ COMMON_DEV_PORTS: frozenset[int] = frozenset(
         27017,
     }
 )
+_COMMAND_PREVIEW_LIMIT = 120
+_SENSITIVE_OPTIONS = {"password", "token", "secret", "api-key", "apikey", "authorization"}
 
 
 @dataclass(slots=True)
@@ -41,11 +44,31 @@ class PortEntry:
     process_name: str
     exe: str
     cmdline: str
+    command_preview: str = ""
 
 
-def _describe_pid(pid: int) -> tuple[str, str, str]:
+def _command_preview(arguments: list[str]) -> str:
+    visible = []
+    redact_next = False
+    for arg in arguments:
+        if redact_next:
+            visible.append("<redacted>")
+            redact_next = False
+            continue
+        name, separator, _ = arg.partition("=")
+        key = name.lstrip("-").casefold().replace("_", "-")
+        if key in _SENSITIVE_OPTIONS and separator:
+            visible.append(f"{name}{separator}<redacted>")
+        else:
+            visible.append(arg)
+            redact_next = name.startswith("-") and key in _SENSITIVE_OPTIONS
+    text = subprocess.list2cmdline(visible)
+    return text if len(text) <= _COMMAND_PREVIEW_LIMIT else text[: _COMMAND_PREVIEW_LIMIT - 1] + "…"
+
+
+def _describe_pid(pid: int) -> tuple[str, str, str, str]:
     if pid <= 0:
-        return ("System", "", "")
+        return ("System", "", "", "")
     try:
         proc = psutil.Process(pid)
         name = proc.name()
@@ -54,12 +77,12 @@ def _describe_pid(pid: int) -> tuple[str, str, str]:
         except (psutil.AccessDenied, psutil.NoSuchProcess, OSError):
             exe = ""
         try:
-            cmdline = " ".join(proc.cmdline())
+            arguments = proc.cmdline()
         except (psutil.AccessDenied, psutil.NoSuchProcess, OSError):
-            cmdline = ""
-        return (name, exe, cmdline)
+            arguments = []
+        return (name, exe, " ".join(arguments), _command_preview(arguments))
     except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
-        return ("<unknown>", "", "")
+        return ("<unknown>", "", "", "")
 
 
 def _own_process_connections() -> list[SimpleNamespace]:
@@ -107,7 +130,7 @@ def list_listening_ports(
             continue
         seen.add(key)
 
-        name, exe, cmdline = _describe_pid(pid)
+        name, exe, cmdline, command_preview = _describe_pid(pid)
         entries.append(
             PortEntry(
                 port=port,
@@ -116,6 +139,7 @@ def list_listening_ports(
                 process_name=name,
                 exe=exe,
                 cmdline=cmdline,
+                command_preview=command_preview,
             )
         )
 

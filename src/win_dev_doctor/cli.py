@@ -347,7 +347,7 @@ def list_checks(
     console.print(table)
 
 
-def _build_ports_table(entries: list, *, all_ports: bool, port: int | None) -> Table:
+def _build_ports_table(entries: list, *, all_ports: bool, port: int | None, verbose: bool = False) -> Table:
     title = "Listening TCP Ports" if all_ports or port else "Listening Dev Ports (use --all for all)"
     table = Table(title=title, expand=True)
     table.add_column("Port", style="bold cyan", justify="right", no_wrap=True)
@@ -355,8 +355,14 @@ def _build_ports_table(entries: list, *, all_ports: bool, port: int | None) -> T
     table.add_column("PID", justify="right", no_wrap=True)
     table.add_column("Process", style="bold")
     table.add_column("Executable", overflow="fold")
+    if verbose:
+        table.add_column("Command preview", overflow="fold")
     for e in entries:
-        table.add_row(str(e.port), e.address, str(e.pid), e.process_name, e.exe or "-")
+        row = [str(e.port), e.address, str(e.pid), e.process_name, e.exe or "-"]
+        if verbose:
+            table.add_row(*row, Text(e.command_preview or "-"))
+        else:
+            table.add_row(*row)
     return table
 
 
@@ -386,6 +392,10 @@ def ports(
         bool,
         typer.Option("--count", help="Print only the number of listening ports found."),
     ] = False,
+    verbose: Annotated[
+        bool,
+        typer.Option("--verbose", "-v", help="Show a short command preview for the listening process."),
+    ] = False,
 ) -> None:
     """Inspect active listening TCP ports and owning processes."""
     dev_only = not all_ports and port is None
@@ -401,7 +411,8 @@ def ports(
                 while True:
                     entries = list_listening_ports(dev_only=dev_only, port_filter=port)
                     if entries:
-                        live.update(_build_ports_table(entries, all_ports=all_ports, port=port))
+                        table = _build_ports_table(entries, all_ports=all_ports, port=port, verbose=verbose)
+                        live.update(table)
                     else:
                         scope = (
                             f"port {port}"
@@ -432,6 +443,7 @@ def ports(
                 "pid": e.pid,
                 "process": e.process_name,
                 "exe": e.exe,
+                "cmdline": e.command_preview,
             }
             for e in entries
         ]
@@ -445,7 +457,7 @@ def ports(
             console.print("Tip: pass `--all` to inspect every listening TCP port.")
         return
 
-    console.print(_build_ports_table(entries, all_ports=all_ports, port=port))
+    console.print(_build_ports_table(entries, all_ports=all_ports, port=port, verbose=verbose))
 
 
 @app.command()
