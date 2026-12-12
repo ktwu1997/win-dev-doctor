@@ -6,13 +6,8 @@ import shutil
 import subprocess
 import sys
 
+from win_dev_doctor.command_output import decode_command_output
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
-
-
-def _decode_wsl_output(raw: bytes) -> str:
-    if b"\x00" in raw:
-        return raw.decode("utf-16-le", errors="ignore").lstrip("\ufeff")
-    return raw.decode("utf-8", errors="ignore").lstrip("\ufeff")
 
 
 def list_wsl_distros() -> list[str] | None:
@@ -29,7 +24,7 @@ def list_wsl_distros() -> list[str] | None:
         )
         if proc.returncode != 0:
             return []
-        text = _decode_wsl_output(proc.stdout)
+        text = decode_command_output(proc.stdout)
         return [line.strip() for line in text.splitlines() if line.strip()]
     except (OSError, subprocess.SubprocessError):
         return []

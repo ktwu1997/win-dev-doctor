@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from win_dev_doctor.command_output import decode_command_output
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
 
 # Folders under the user's home where dev work usually lives.
@@ -22,16 +23,22 @@ _DEV_FOLDER_NAMES = (
     ".rustup",
 )
 
-_PS_COMMAND = "Get-MpPreference | Select-Object -ExpandProperty ExclusionPath"
+_PS_COMMAND = (
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+    "Get-MpPreference | Select-Object -ExpandProperty ExclusionPath"
+)
+
+
 def _classify_failure(stderr: str) -> str:
     text = stderr.lower()
     if "0x800106ba" in text:
         return "Defender service isn't running (another antivirus may be active)"
-    if "must be an administrator" in text:
+    if "0x80070005" in text or "unauthorizedaccessexception" in text or "must be an administrator" in text:
         return "Run as Administrator to read Defender exclusions"
-    if "not recognized" in text or "cannot find" in text:
+    if "commandnotfoundexception" in text or "not recognized" in text or "cannot find" in text:
         return "Defender PowerShell module not available"
     return "Could not read Defender exclusions"
+
 
 def _read_exclusions() -> tuple[list[str] | None, str]:
     """Return (paths, reason). paths is None if they cannot be read."""
@@ -39,15 +46,14 @@ def _read_exclusions() -> tuple[list[str] | None, str]:
         proc = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS_COMMAND],
             capture_output=True,
-            text=True,
             timeout=20,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None, "PowerShell not found or timed out"
     if proc.returncode != 0:
-        return None, _classify_failure(proc.stderr or proc.stdout)
-    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        return None, _classify_failure(decode_command_output(proc.stderr or proc.stdout))
+    lines = [line.strip() for line in decode_command_output(proc.stdout).splitlines() if line.strip()]
     # Without admin rights Defender answers with an "N/A: Must be an
     # administrator..." placeholder instead of the real list.
     if any(line.upper().startswith("N/A") for line in lines):

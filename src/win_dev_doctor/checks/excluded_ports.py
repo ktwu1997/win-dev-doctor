@@ -9,6 +9,7 @@ import sys
 from dataclasses import dataclass
 
 from win_dev_doctor.checks.ports import COMMON_DEV_PORTS
+from win_dev_doctor.command_output import decode_command_output
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
 
 _RANGE_LINE_RE = re.compile(r"^\s*(\d+)\s+(\d+)(?:\s+(\*))?\s*$")
@@ -68,7 +69,6 @@ def _read_excluded_port_output() -> str | None:
         proc = subprocess.run(
             [netsh_bin, "interface", "ipv4", "show", "excludedportrange", "protocol=tcp"],
             capture_output=True,
-            text=True,
             timeout=5,
             check=False,
         )
@@ -76,7 +76,7 @@ def _read_excluded_port_output() -> str | None:
         return None
     if proc.returncode != 0:
         return None
-    return proc.stdout
+    return decode_command_output(proc.stdout)
 
 
 class ExcludedPortsCheck(BaseCheck):
