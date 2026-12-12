@@ -16,6 +16,7 @@ import typer
 from rich import box
 from rich.console import Console
 from rich.live import Live
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -35,7 +36,7 @@ from win_dev_doctor.checks.ports import (
     stop_named_processes,
 )
 from win_dev_doctor.docker_ports import DockerBinding, containers_for_port, list_docker_bindings
-from win_dev_doctor.fixer import apply_fixes, rollback_last_fix
+from win_dev_doctor.fixer import apply_fixes, list_backups, restore_backup, rollback_last_fix
 from win_dev_doctor.mcp_setup import CLIENTS, configure_client, detect_installed_clients, registration_status
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
 from win_dev_doctor.path_snapshot import collect_path_snapshot, diff_snapshot, export_snapshot
@@ -1031,6 +1032,14 @@ def fix(
         bool,
         typer.Option("--rollback", help="Restore the most recent PATH/Git backup."),
     ] = False,
+    list_backups_: Annotated[
+        bool,
+        typer.Option("--list-backups", help="List saved PATH/Git backups, newest first."),
+    ] = False,
+    restore: Annotated[
+        str | None,
+        typer.Option("--restore", help="Restore the named backup from `--list-backups`.", metavar="NAME"),
+    ] = None,
     no_path: Annotated[
         bool,
         typer.Option("--no-path", help="Skip user PATH cleanup."),
@@ -1065,6 +1074,26 @@ def fix(
             '   [dim]reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock" '
             "/v AllowDevelopmentWithoutDevApps /t REG_DWORD /d 1 /f[/dim]"
         )
+        return
+    if sum((rollback, list_backups_, restore is not None)) > 1:
+        raise typer.BadParameter("Use --rollback, --list-backups or --restore on its own.")
+    if list_backups_:
+        backups = list_backups()
+        if not backups:
+            console.print("[yellow]No backups found.[/yellow]")
+            return
+        console.print("[bold]Backups (newest first):[/bold]")
+        for backup in backups:
+            stamp = f"  {backup.created_at:%Y-%m-%d %H:%M:%S} UTC" if backup.created_at else ""
+            console.print(f"  {escape(backup.name)}{stamp}")
+        return
+    if restore is not None:
+        try:
+            restored = restore_backup(restore)
+        except ValueError as exc:
+            console.print(f"[red]Cannot restore backup:[/red] {escape(str(exc))}")
+            raise typer.Exit(code=1) from None
+        console.print(f"[green]Restored backup:[/green] {restored}")
         return
     if rollback:
         restored = rollback_last_fix()

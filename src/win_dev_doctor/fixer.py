@@ -208,6 +208,50 @@ def apply_fixes(
     )
 
 
+@dataclass(slots=True)
+class BackupInfo:
+    name: str
+    path: Path
+    created_at: datetime | None = None
+
+
+def list_backups(backup_dir: Path = BACKUP_DIR) -> list[BackupInfo]:
+    """Return the timestamped backups created by `apply_fixes`, newest first."""
+    if not backup_dir.is_dir():
+        return []
+    backups: list[BackupInfo] = []
+    for path in sorted(backup_dir.glob("backup-*.json"), reverse=True):
+        try:
+            created = datetime.strptime(path.stem.removeprefix("backup-"), "%Y%m%dT%H%M%SZ")
+            created_at: datetime | None = created.replace(tzinfo=timezone.utc)
+        except ValueError:
+            created_at = None
+        backups.append(BackupInfo(name=path.name, path=path, created_at=created_at))
+    return backups
+
+
+def _restore_from(backup: Path) -> None:
+    data = json.loads(backup.read_text(encoding="utf-8"))
+
+    if data.get("user_path") is not None:
+        write_user_path(data["user_path"], data.get("user_path_reg_type"))
+
+    for key, prev_val in (data.get("git_prev") or {}).items():
+        if shutil.which("git"):
+            _git_set(key, prev_val)
+
+
+def restore_backup(name: str, backup_dir: Path = BACKUP_DIR) -> Path:
+    """Restore the backup with this exact file name from `backup_dir`."""
+    if not name or "/" in name or "\\" in name or ".." in name:
+        raise ValueError(f"Invalid backup name {name!r}: give a file name from `wdd fix --list-backups`.")
+    match = next((b.path for b in list_backups(backup_dir) if b.name == name), None)
+    if match is None:
+        raise ValueError(f"No backup named {name!r} in {backup_dir}.")
+    _restore_from(match)
+    return match
+
+
 def rollback_last_fix(backup_dir: Path = BACKUP_DIR) -> Path | None:
     """Restore the most recent backup created by `apply_fixes`."""
     if not backup_dir.is_dir():
@@ -217,13 +261,5 @@ def rollback_last_fix(backup_dir: Path = BACKUP_DIR) -> Path | None:
         return None
 
     latest = backups[-1]
-    data = json.loads(latest.read_text(encoding="utf-8"))
-
-    if data.get("user_path") is not None:
-        write_user_path(data["user_path"], data.get("user_path_reg_type"))
-
-    for key, prev_val in (data.get("git_prev") or {}).items():
-        if shutil.which("git"):
-            _git_set(key, prev_val)
-
+    _restore_from(latest)
     return latest

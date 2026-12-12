@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -818,6 +819,85 @@ def test_fix_symlinks_prints_developer_mode_guide() -> None:
     result = runner.invoke(app, ["fix", "--symlinks"])
     assert result.exit_code == 0
     assert "Developer Mode" in result.output
+
+
+def _make_backups(backup_dir) -> None:
+    backup_dir.mkdir()
+    for stamp, user_path in (("20261201T080000Z", "old-path"), ("20261210T093000Z", "new-path")):
+        (backup_dir / f"backup-{stamp}.json").write_text(
+            json.dumps({"created_at": stamp, "user_path": user_path, "git_prev": {}}),
+            encoding="utf-8",
+        )
+
+
+def _use_backup_dir(monkeypatch, backup_dir) -> list[str]:
+    from win_dev_doctor import fixer
+
+    written: list[str] = []
+    monkeypatch.setattr(fixer, "write_user_path", lambda val, _t=None: written.append(val))
+    monkeypatch.setattr("win_dev_doctor.cli.list_backups", partial(fixer.list_backups, backup_dir=backup_dir))
+    monkeypatch.setattr(
+        "win_dev_doctor.cli.restore_backup", partial(fixer.restore_backup, backup_dir=backup_dir)
+    )
+    return written
+
+
+def test_fix_list_backups_newest_first(monkeypatch, tmp_path) -> None:
+    backup_dir = tmp_path / "backups"
+    _make_backups(backup_dir)
+    _use_backup_dir(monkeypatch, backup_dir)
+
+    result = runner.invoke(app, ["fix", "--list-backups"])
+
+    assert result.exit_code == 0
+    newer = result.output.index("backup-20261210T093000Z.json")
+    assert newer < result.output.index("backup-20261201T080000Z.json")
+    assert "2026-12-10 09:30:00 UTC" in result.output
+
+
+def test_fix_list_backups_when_none(monkeypatch, tmp_path) -> None:
+    _use_backup_dir(monkeypatch, tmp_path / "missing")
+
+    result = runner.invoke(app, ["fix", "--list-backups"])
+
+    assert result.exit_code == 0
+    assert "No backups found" in result.output
+
+
+def test_fix_restore_named_backup(monkeypatch, tmp_path) -> None:
+    backup_dir = tmp_path / "backups"
+    _make_backups(backup_dir)
+    written = _use_backup_dir(monkeypatch, backup_dir)
+
+    result = runner.invoke(app, ["fix", "--restore", "backup-20261201T080000Z.json"])
+
+    assert result.exit_code == 0
+    assert "Restored backup" in result.output
+    assert written == ["old-path"]
+
+
+@pytest.mark.parametrize("name", ["backup-20990101T000000Z.json", "../backup-20261201T080000Z.json"])
+def test_fix_restore_rejects_unknown_or_path_like_name(monkeypatch, tmp_path, name) -> None:
+    backup_dir = tmp_path / "backups"
+    _make_backups(backup_dir)
+    written = _use_backup_dir(monkeypatch, backup_dir)
+
+    result = runner.invoke(app, ["fix", "--restore", name])
+
+    assert result.exit_code == 1
+    assert "Cannot restore" in result.output
+    assert written == []
+
+
+def test_fix_restore_conflicts_with_rollback(monkeypatch, tmp_path) -> None:
+    backup_dir = tmp_path / "backups"
+    _make_backups(backup_dir)
+    written = _use_backup_dir(monkeypatch, backup_dir)
+
+    result = runner.invoke(app, ["fix", "--rollback", "--restore", "backup-20261201T080000Z.json"])
+
+    assert result.exit_code == 2
+    assert written == []
 
 
 def test_tui_quits_on_q() -> None:

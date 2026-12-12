@@ -168,6 +168,8 @@ wdd path --fix         # Back up and remove missing/duplicate user PATH entries
 wdd fix --dry-run      # Preview PATH & Git fixes before applying
 wdd fix                # Apply fixes with automatic JSON backup
 wdd fix --rollback     # Restore the previous PATH & Git config
+wdd fix --list-backups # List saved PATH & Git backups, newest first
+wdd fix --restore backup-20261212T101500Z.json  # Restore a specific backup by name
 ```
 
 ### Reclaim developer cache space
