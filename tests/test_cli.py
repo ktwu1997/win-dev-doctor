@@ -24,7 +24,7 @@ def test_list_json_metadata_without_running_checks(monkeypatch) -> None:
         description='A "quoted" description with [brackets].',
         run=lambda: pytest.fail("Listing must not run diagnostics"),
     )
-    monkeypatch.setattr("win_dev_doctor.cli.discover_checks", lambda: [check])
+    monkeypatch.setattr("win_dev_doctor.cli.discover_checks", lambda **_kwargs: [check])
 
     result = runner.invoke(app, ["list", "--json"])
 
@@ -36,7 +36,7 @@ def test_list_json_metadata_without_running_checks(monkeypatch) -> None:
 
 
 def test_list_json_empty_registry(monkeypatch) -> None:
-    monkeypatch.setattr("win_dev_doctor.cli.discover_checks", lambda: [])
+    monkeypatch.setattr("win_dev_doctor.cli.discover_checks", lambda **_kwargs: [])
 
     result = runner.invoke(app, ["list", "--json"])
 
@@ -44,7 +44,7 @@ def test_list_json_empty_registry(monkeypatch) -> None:
     assert json.loads(result.stdout) == []
 
 
-def _two_category_checks() -> list[SimpleNamespace]:
+def _two_category_checks(**_kwargs) -> list[SimpleNamespace]:
     return [
         SimpleNamespace(id="rust", category="toolchain", name="Rust Check", description="Rust"),
         SimpleNamespace(id="long-paths", category="windows", name="Long Paths", description="Paths"),
@@ -659,7 +659,7 @@ def test_report_quiet_keeps_stdout_report_without_output(monkeypatch) -> None:
 
 
 def test_setup_status_inspects_all_clients_without_writing(tmp_path, monkeypatch) -> None:
-    clients = ("claude-code", "claude-desktop", "cursor", "vscode", "windsurf", "zed", "cline")
+    clients = ("claude-code", "claude-desktop", "cursor", "vscode", "windsurf", "zed", "cline", "roo-code")
     paths = {cid: tmp_path / cid / "config.json" for cid in clients}
     monkeypatch.setattr("win_dev_doctor.mcp_setup.resolve_client_path", paths.__getitem__)
     monkeypatch.setattr("win_dev_doctor.cli.console", Console(width=180, color_system=None))
@@ -679,6 +679,7 @@ def test_setup_status_inspects_all_clients_without_writing(tmp_path, monkeypatch
     expected = {
         "Claude Desktop": "missing", "Claude Code": "missing", "Cursor": "stale", "VS Code": "registered",
         "Windsurf": "missing", "Zed": "missing", "Cline for VS Code": "missing",
+        "Roo Code for VS Code": "missing",
     }
     for client, status in expected.items():
         assert any(client in line and status in line for line in result.stdout.splitlines())

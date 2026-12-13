@@ -15,6 +15,8 @@ from pathlib import Path
 
 import psutil
 
+from win_dev_doctor.path_norm import path_key
+
 BACKUP_DIR = Path.home() / ".win-dev-doctor" / "backups"
 
 
@@ -72,11 +74,11 @@ def clean_path_entries(raw_path: str) -> PathFixPlan:
 
     for entry in entries:
         expanded = os.path.expandvars(entry)
-        norm = os.path.normcase(os.path.normpath(expanded))
-        if norm in seen:
+        key = path_key(entry)
+        if key in seen:
             removed_duplicates.append(entry)
             continue
-        seen.add(norm)
+        seen.add(key)
         if not Path(expanded).exists():
             removed_missing.append(entry)
             continue

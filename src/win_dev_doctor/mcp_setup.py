@@ -28,6 +28,7 @@ CLIENTS: dict[str, ClientSpec] = {
     "windsurf": ClientSpec("windsurf", "Windsurf", "mcpServers"),
     "zed": ClientSpec("zed", "Zed", "context_servers"),
     "cline": ClientSpec("cline", "Cline for VS Code", "mcpServers"),
+    "roo-code": ClientSpec("roo-code", "Roo Code for VS Code", "mcpServers"),
 }
 
 _JSON_STRING = r'"(?:\\.|[^"\\])*"'
@@ -70,7 +71,7 @@ def resolve_client_path(client_id: str, *, home: Path | None = None, cwd: Path |
     if client_id == "windsurf":
         return base_home / ".codeium" / "windsurf" / "mcp_config.json"
 
-    if client_id in {"zed", "cline"}:
+    if client_id in {"zed", "cline", "roo-code"}:
         config_home = Path(os.environ.get("XDG_CONFIG_HOME") or (base_home / ".config"))
         if sys.platform == "win32":
             appdata = Path(os.environ.get("APPDATA") or (base_home / "AppData" / "Roaming"))
@@ -81,15 +82,11 @@ def resolve_client_path(client_id: str, *, home: Path | None = None, cwd: Path |
             return config_home / "zed" / "settings.json"
         elif sys.platform == "darwin":
             config_home = base_home / "Library" / "Application Support"
-        return (
-            config_home
-            / "Code"
-            / "User"
-            / "globalStorage"
-            / "saoudrizwan.claude-dev"
-            / "settings"
-            / "cline_mcp_settings.json"
-        )
+        if client_id == "roo-code":
+            extension, filename = "rooveterinaryinc.roo-cline", "mcp_settings.json"
+        else:
+            extension, filename = "saoudrizwan.claude-dev", "cline_mcp_settings.json"
+        return config_home / "Code" / "User" / "globalStorage" / extension / "settings" / filename
 
     raise ValueError(f"Unsupported client: {client_id}")
 
@@ -97,7 +94,7 @@ def resolve_client_path(client_id: str, *, home: Path | None = None, cwd: Path |
 def detect_installed_clients(*, home: Path | None = None, cwd: Path | None = None) -> list[str]:
     """Return client IDs whose config file or parent app directory already exists."""
     detected: list[str] = []
-    for cid in ("claude-desktop", "cursor", "claude-code", "vscode", "windsurf", "zed", "cline"):
+    for cid in ("claude-desktop", "cursor", "claude-code", "vscode", "windsurf", "zed", "cline", "roo-code"):
         cfg_path = resolve_client_path(cid, home=home, cwd=cwd)
         if cid == "claude-code":
             if cfg_path.exists():
@@ -123,6 +120,8 @@ def build_server_entry(spec: ClientSpec, *, use_uvx: bool = True) -> dict[str, A
         return {"type": "stdio", **entry}
     if spec.id == "cline":
         return {**entry, "disabled": False, "autoApprove": []}
+    if spec.id == "roo-code":
+        return {**entry, "disabled": False, "alwaysAllow": []}
     return entry
 
 

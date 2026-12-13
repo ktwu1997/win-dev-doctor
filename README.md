@@ -82,6 +82,7 @@ wdd check --category toolchain  # Restrict checks to one category
 wdd check --parallel      # Run up to four checks at once in the same result order
 wdd check --timeout 30    # Fail any check that runs longer than 30 seconds
 wdd check --plain       # ASCII status tags like [WARN] and borders without colors
+wdd check --clipboard   # Copy the Markdown report to the clipboard
 ```
 
 Use `--strict` (or its alias `--fail-on-warn`) in CI or pre-commit hooks when warnings should fail the check.
@@ -90,6 +91,12 @@ It also works with `--json`, which still prints the full report.
 `--timeout` accepts any positive number of seconds up to 3600 and can also be set once through the
 `WDD_CHECK_TIMEOUT` environment variable; an explicit flag wins over the variable. Checks run without a
 limit unless one of the two is set, so existing behaviour is unchanged.
+
+`--clipboard` copies the same Markdown table that `--markdown` prints, then reports how many lines and
+characters were copied. It uses `clip.exe` on Windows and `pbcopy`, `wl-copy`, `xclip`, or `xsel`
+elsewhere, so paste straight into an issue or a chat without selecting terminal text. Add `--markdown`
+to print the table as well. Only the Markdown report can be copied, so `--clipboard` cannot be combined
+with `--json` or `--format sarif`.
 
 ### Project configuration
 
@@ -268,6 +275,7 @@ In clients with a prompt picker, choose `troubleshoot-port` to identify a port's
 | Windsurf | `%USERPROFILE%\.codeium\windsurf\mcp_config.json` | Global |
 | Zed | `%APPDATA%\Zed\settings.json` | Global |
 | Cline for VS Code | `%APPDATA%\Code\User\globalStorage\saoudrizwan.claude-dev\settings\cline_mcp_settings.json` | Global |
+| Roo Code for VS Code | `%APPDATA%\Code\User\globalStorage\rooveterinaryinc.roo-cline\settings\mcp_settings.json` | Global |
 
 `wdd setup` writes the server entry to these files automatically (with a `.bak` backup first). VS Code uses the `servers` key instead of `mcpServers`.
 

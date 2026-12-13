@@ -45,7 +45,7 @@ from win_dev_doctor.mcp_setup import CLIENTS, configure_client, detect_installed
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
 from win_dev_doctor.path_snapshot import collect_path_snapshot, diff_snapshot, export_snapshot
 from win_dev_doctor.project_config import ProjectConfig, load_project_config
-from win_dev_doctor.registry import discover_checks
+from win_dev_doctor.registry import CheckConflict, discover_checks
 from win_dev_doctor.reporter import (
     export_diagnostic_bundle,
     render_html_report,
@@ -345,6 +345,16 @@ def check(
         bool,
         typer.Option("--markdown", help="Emit a compact Markdown report suitable for LLMs or issues."),
     ] = False,
+    clipboard: Annotated[
+        bool,
+        typer.Option(
+            "--clipboard",
+            help=(
+                "Copy the Markdown report to the clipboard (clip.exe on Windows, "
+                "pbcopy/xclip/xsel/wl-copy elsewhere)."
+            ),
+        ),
+    ] = False,
     parallel: Annotated[
         bool,
         typer.Option("--parallel", help="Run up to four checks concurrently; keep the same result order."),
@@ -366,6 +376,11 @@ def check(
         raise typer.BadParameter("Choose table, sarif, or junit.", param_hint="--format")
     if format_mode != "table" and json_out:
         raise typer.BadParameter(f"Choose either --json or --format {format_mode}.", param_hint="--format")
+    if clipboard and (json_out or format_mode != "table"):
+        raise typer.BadParameter(
+            "Copies the Markdown report only; drop --json or --format.",
+            param_hint="--clipboard",
+        )
     location = None
     if sarif_location is not None:
         if format_mode != "sarif":
@@ -431,11 +446,24 @@ def check(
             raise typer.Exit(code=1)
         return
 
-    if markdown:
+    if markdown or clipboard:
         lines = ["| Status | Check | Summary |", "|---|---|---|"]
         for res in results:
             lines.append(f"| {res.status.value.upper()} | {res.name} (`{res.check_id}`) | {res.summary} |")
-        typer.echo("\n".join(lines))
+        text = "\n".join(lines)
+        if clipboard:
+            from win_dev_doctor.clipboard import ClipboardError, copy_to_clipboard
+
+            try:
+                copy_to_clipboard(text)
+            except ClipboardError as exc:
+                console.print(f"[red]{exc}[/red]")
+                raise typer.Exit(code=2) from exc
+            console.print(
+                f"[green]Copied[/green] {len(lines)} lines ({len(text)} characters) to the clipboard."
+            )
+        if markdown:
+            typer.echo(text)
         if strict and failed:
             raise typer.Exit(code=1)
         return
@@ -532,10 +560,14 @@ def list_checks(
     ] = False,
 ) -> None:
     """List all auto-discovered diagnostic checks."""
-    checks = discover_checks()
+    conflicts: list[CheckConflict] = []
+    checks = discover_checks(conflicts=conflicts)
     if category is not None:
         wanted = category.strip().lower()
         checks = [chk for chk in checks if chk.category.lower() == wanted]
+    for conflict in conflicts:
+        # Keep stdout machine-readable: --json and --count still work with plugins installed.
+        typer.secho(f"Warning: {conflict.message()}", fg=typer.colors.YELLOW, err=True)
     if count:
         typer.echo(len(checks))
         return
@@ -1162,7 +1194,12 @@ def report(
     )
 
     if output is not None:
-        output.write_text(rendered, encoding="utf-8")
+        try:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(rendered, encoding="utf-8")
+        except OSError as exc:
+            console.print(f"[red]Could not write {output}:[/red] {exc}")
+            raise typer.Exit(code=2) from exc
         if not quiet:
             console.print(f"[green]Report written to[/green] {output}")
     else:

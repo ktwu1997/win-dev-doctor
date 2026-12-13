@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
+from win_dev_doctor.path_norm import PathKey, path_key
 
 WATCHED_BINARIES = (
     "python.exe",
@@ -32,23 +33,13 @@ class PathReport:
     shadows: dict[str, list[str]] = field(default_factory=dict)
 
 
-def _path_key(path: Path, info: os.stat_result | None) -> tuple[int, int] | str:
-    """Use the filesystem's identity when available, keeping spelling for display."""
-    if info is None:
-        # A dangling link has no target identity. Report the missing entry itself.
-        return os.path.normcase(os.path.abspath(path))
-    if info.st_ino:
-        return info.st_dev, info.st_ino
-    return os.path.normcase(os.path.realpath(path))
-
-
 def inspect_path(path_env: str | None = None) -> PathReport:
     """Inspect PATH entries for missing dirs, duplicates, and shadowed executables."""
     raw = os.environ.get("PATH", "") if path_env is None else path_env
     sep = os.pathsep
     entries = [p.strip().strip('"') for p in raw.split(sep) if p.strip().strip('"')]
 
-    seen: set[tuple[int, int] | str] = set()
+    seen: set[PathKey] = set()
     missing: list[str] = []
     duplicates: list[str] = []
     unique_existing: list[Path] = []
@@ -59,7 +50,7 @@ def inspect_path(path_env: str | None = None) -> PathReport:
             info = path_obj.stat()
         except OSError:
             info = None
-        key = _path_key(path_obj, info)
+        key = path_key(entry, info)
         if key in seen:
             duplicates.append(entry)
             continue

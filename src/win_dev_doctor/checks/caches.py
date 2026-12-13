@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import os
-import shutil
+import stat
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +39,30 @@ def _cutoff_timestamp(older_than_days: int | None, now: float | None = None) -> 
     return current_time - (older_than_days * 86400)
 
 
+def _is_link_like(st: os.stat_result) -> bool:
+    """True for symlinks and Windows junctions, which must never be recursed into.
+
+    ``Path.is_symlink()`` reports junctions as plain directories, so the reparse-point
+    attribute is checked as well.
+    """
+    if getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0):
+        return True
+    return stat.S_ISLNK(st.st_mode)
+
+
+def _unlink_link_like(child: Path) -> bool:
+    """Remove a link or junction without touching whatever it points at."""
+    try:
+        child.unlink()
+    except OSError:
+        try:
+            # A junction is removed with rmdir, which drops the reparse point only.
+            child.rmdir()
+        except OSError:
+            return False
+    return True
+
+
 def directory_size(
     path: Path, older_than_days: int | None = None, *, _now: float | None = None
 ) -> int:
@@ -51,13 +76,14 @@ def directory_size(
             with os.scandir(current) as it:
                 for entry in it:
                     try:
-                        if entry.is_symlink():
+                        # Never follow a link or junction out of the cache directory.
+                        st = entry.stat(follow_symlinks=False)
+                        if _is_link_like(st):
                             continue
-                        if entry.is_file(follow_symlinks=False):
-                            st = entry.stat(follow_symlinks=False)
+                        if stat.S_ISREG(st.st_mode):
                             if cutoff is None or st.st_mtime <= cutoff:
                                 total += st.st_size
-                        elif entry.is_dir(follow_symlinks=False):
+                        elif stat.S_ISDIR(st.st_mode):
                             stack.append(Path(entry.path))
                     except OSError:
                         continue
@@ -110,7 +136,10 @@ def scan_caches(
 
 
 def _clean_dir_older_than(directory: Path, cutoff: float) -> int:
-    """Recursively delete entries older than ``cutoff`` and prune empty subdirectories."""
+    """Recursively delete entries older than ``cutoff`` and prune empty subdirectories.
+
+    Links and junctions are removed as links; their targets are never entered.
+    """
     failed = 0
     for child in list(directory.iterdir()):
         try:
@@ -119,13 +148,10 @@ def _clean_dir_older_than(directory: Path, cutoff: float) -> int:
             failed += 1
             continue
 
-        if child.is_symlink() or child.is_file():
-            if st.st_mtime <= cutoff:
-                try:
-                    child.unlink(missing_ok=True)
-                except OSError:
-                    failed += 1
-        elif child.is_dir():
+        if _is_link_like(st) or stat.S_ISREG(st.st_mode):
+            if st.st_mtime <= cutoff and not _unlink_link_like(child):
+                failed += 1
+        elif stat.S_ISDIR(st.st_mode):
             try:
                 had_entries = any(child.iterdir())
             except OSError:
@@ -147,7 +173,7 @@ def clean_cache_dir(
     """Delete contents of a cache directory safely.
 
     When ``older_than_days`` is set, only files and empty directories not modified
-    within the last N days are removed.
+    within the last N days are removed. Links and junctions are unlinked, not followed.
 
     Returns `(reclaimed_bytes, failed_items)`.
     """
@@ -156,18 +182,9 @@ def clean_cache_dir(
 
     before = directory_size(path)
     cutoff = _cutoff_timestamp(older_than_days, _now)
-    if cutoff is not None:
-        failed = _clean_dir_older_than(path, cutoff)
-    else:
-        failed = 0
-        for child in list(path.iterdir()):
-            try:
-                if child.is_symlink() or child.is_file():
-                    child.unlink(missing_ok=True)
-                elif child.is_dir():
-                    shutil.rmtree(child)
-            except OSError:
-                failed += 1
+    if cutoff is None:
+        cutoff = math.inf
+    failed = _clean_dir_older_than(path, cutoff)
 
     after = directory_size(path)
     reclaimed = max(0, before - after)

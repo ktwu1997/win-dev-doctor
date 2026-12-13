@@ -446,7 +446,11 @@ def call_mcp_tool(
             from pathlib import Path
 
             out = Path(str(output_path))
-            out.write_text(rendered, encoding="utf-8")
+            try:
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_text(rendered, encoding="utf-8")
+            except OSError as exc:
+                return _text_result(f"Could not write {out}: {exc}", is_error=True)
             payload = {"format": fmt, "output_path": str(out), "bytes": len(rendered.encode("utf-8"))}
             return _text_result(payload)
         return _text_result(rendered)
