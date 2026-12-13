@@ -27,6 +27,19 @@ from win_dev_doctor import mcp_setup
                 "cline_mcp_settings.json",
             ),
         ),
+        (
+            "roo-code",
+            "mcpServers",
+            (
+                "roaming",
+                "Code",
+                "User",
+                "globalStorage",
+                "rooveterinaryinc.roo-cline",
+                "settings",
+                "mcp_settings.json",
+            ),
+        ),
     ],
 )
 def test_windows_client_preview_and_backup(monkeypatch, tmp_path, client, key, directories) -> None:
@@ -59,3 +72,23 @@ def test_windows_client_preview_and_backup(monkeypatch, tmp_path, client, key, d
     assert updated[key]["win-dev-doctor"]["command"] == "uvx"
     if client == "cline":
         assert updated[key]["win-dev-doctor"]["autoApprove"] == []
+    if client == "roo-code":
+        assert updated[key]["win-dev-doctor"]["alwaysAllow"] == []
+
+
+def test_roo_code_uses_its_own_settings_file_and_removes_with_backup(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(mcp_setup.sys, "platform", "win32")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    roo_path = mcp_setup.resolve_client_path("roo-code", home=tmp_path)
+    assert roo_path != mcp_setup.resolve_client_path("cline", home=tmp_path)
+    roo_path.parent.mkdir(parents=True)
+
+    assert mcp_setup.detect_installed_clients(home=tmp_path, cwd=tmp_path) == ["roo-code"]
+    assert mcp_setup.configure_client("roo-code", home=tmp_path, dry_run=False).status == "added"
+    written = roo_path.read_text(encoding="utf-8")
+
+    removed = mcp_setup.configure_client("roo-code", home=tmp_path, remove=True, dry_run=False)
+    assert removed.status == "removed"
+    assert removed.backup_path.read_text(encoding="utf-8") == written
+    assert json.loads(roo_path.read_text(encoding="utf-8")) == {"mcpServers": {}}
+    assert not mcp_setup.resolve_client_path("cline", home=tmp_path).exists()
