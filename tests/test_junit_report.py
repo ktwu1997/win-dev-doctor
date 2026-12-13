@@ -112,4 +112,7 @@ def test_junit_escapes_special_and_control_characters(monkeypatch) -> None:
 def test_junit_rejects_json() -> None:
     result = CliRunner().invoke(app, ["check", "--format", "junit", "--json"])
     assert result.exit_code == 2
-    assert "Choose either --json or --format junit." in result.output
+    import re
+
+    plain_output = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    assert "Choose either --json or --format junit." in plain_output
