@@ -29,6 +29,7 @@ CLIENTS: dict[str, ClientSpec] = {
     "zed": ClientSpec("zed", "Zed", "context_servers"),
     "cline": ClientSpec("cline", "Cline for VS Code", "mcpServers"),
     "roo-code": ClientSpec("roo-code", "Roo Code for VS Code", "mcpServers"),
+    "gemini-cli": ClientSpec("gemini-cli", "Gemini CLI", "mcpServers"),
 }
 
 _JSON_STRING = r'"(?:\\.|[^"\\])*"'
@@ -71,6 +72,9 @@ def resolve_client_path(client_id: str, *, home: Path | None = None, cwd: Path |
     if client_id == "windsurf":
         return base_home / ".codeium" / "windsurf" / "mcp_config.json"
 
+    if client_id == "gemini-cli":
+        return base_home / ".gemini" / "settings.json"
+
     if client_id in {"zed", "cline", "roo-code"}:
         config_home = Path(os.environ.get("XDG_CONFIG_HOME") or (base_home / ".config"))
         if sys.platform == "win32":
@@ -94,7 +98,10 @@ def resolve_client_path(client_id: str, *, home: Path | None = None, cwd: Path |
 def detect_installed_clients(*, home: Path | None = None, cwd: Path | None = None) -> list[str]:
     """Return client IDs whose config file or parent app directory already exists."""
     detected: list[str] = []
-    for cid in ("claude-desktop", "cursor", "claude-code", "vscode", "windsurf", "zed", "cline", "roo-code"):
+    for cid in (
+        "claude-desktop", "cursor", "claude-code", "vscode", "windsurf",
+        "zed", "cline", "roo-code", "gemini-cli",
+    ):
         cfg_path = resolve_client_path(cid, home=home, cwd=cwd)
         if cid == "claude-code":
             if cfg_path.exists():

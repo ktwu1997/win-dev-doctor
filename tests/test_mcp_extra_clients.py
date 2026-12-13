@@ -40,6 +40,7 @@ from win_dev_doctor import mcp_setup
                 "mcp_settings.json",
             ),
         ),
+        ("gemini-cli", "mcpServers", (".gemini", "settings.json")),
     ],
 )
 def test_windows_client_preview_and_backup(monkeypatch, tmp_path, client, key, directories) -> None:
@@ -92,3 +93,30 @@ def test_roo_code_uses_its_own_settings_file_and_removes_with_backup(monkeypatch
     assert removed.backup_path.read_text(encoding="utf-8") == written
     assert json.loads(roo_path.read_text(encoding="utf-8")) == {"mcpServers": {}}
     assert not mcp_setup.resolve_client_path("cline", home=tmp_path).exists()
+
+
+def test_gemini_cli_detects_settings_dir_and_updates_with_backup(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(mcp_setup.sys, "platform", "win32")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    gemini_path = mcp_setup.resolve_client_path("gemini-cli", home=tmp_path)
+    assert gemini_path == tmp_path / ".gemini" / "settings.json"
+    gemini_path.parent.mkdir()
+
+    assert mcp_setup.detect_installed_clients(home=tmp_path, cwd=tmp_path) == ["gemini-cli"]
+    assert mcp_setup.configure_client("gemini-cli", home=tmp_path, dry_run=False).status == "added"
+    assert json.loads(gemini_path.read_text(encoding="utf-8"))["mcpServers"]["win-dev-doctor"] == {
+        "command": "uvx",
+        "args": ["--from", "win-dev-doctor", "wdd", "mcp"],
+    }
+
+    updated = mcp_setup.configure_client("gemini-cli", home=tmp_path, use_uvx=False, dry_run=False)
+    assert updated.status == "updated"
+    assert updated.backup_path == gemini_path.with_name("settings.json.bak")
+    assert json.loads(gemini_path.read_text(encoding="utf-8"))["mcpServers"]["win-dev-doctor"] == {
+        "command": "wdd",
+        "args": ["mcp"],
+    }
+
+    removed = mcp_setup.configure_client("gemini-cli", home=tmp_path, remove=True, dry_run=False)
+    assert removed.status == "removed"
+    assert json.loads(gemini_path.read_text(encoding="utf-8")) == {"mcpServers": {}}

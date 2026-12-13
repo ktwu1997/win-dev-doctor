@@ -659,7 +659,10 @@ def test_report_quiet_keeps_stdout_report_without_output(monkeypatch) -> None:
 
 
 def test_setup_status_inspects_all_clients_without_writing(tmp_path, monkeypatch) -> None:
-    clients = ("claude-code", "claude-desktop", "cursor", "vscode", "windsurf", "zed", "cline", "roo-code")
+    clients = (
+        "claude-code", "claude-desktop", "cursor", "vscode", "windsurf",
+        "zed", "cline", "roo-code", "gemini-cli",
+    )
     paths = {cid: tmp_path / cid / "config.json" for cid in clients}
     monkeypatch.setattr("win_dev_doctor.mcp_setup.resolve_client_path", paths.__getitem__)
     monkeypatch.setattr("win_dev_doctor.cli.console", Console(width=180, color_system=None))
@@ -679,7 +682,7 @@ def test_setup_status_inspects_all_clients_without_writing(tmp_path, monkeypatch
     expected = {
         "Claude Desktop": "missing", "Claude Code": "missing", "Cursor": "stale", "VS Code": "registered",
         "Windsurf": "missing", "Zed": "missing", "Cline for VS Code": "missing",
-        "Roo Code for VS Code": "missing",
+        "Roo Code for VS Code": "missing", "Gemini CLI": "missing",
     }
     for client, status in expected.items():
         assert any(client in line and status in line for line in result.stdout.splitlines())
