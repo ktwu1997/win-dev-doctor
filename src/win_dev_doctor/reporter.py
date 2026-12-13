@@ -6,6 +6,8 @@ import getpass
 import html
 import json
 import platform
+import re
+import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter
 from pathlib import Path
@@ -57,6 +59,46 @@ def render_sarif_report(results: list[CheckResult], *, location: Path | None = N
             "results": findings,
         }],
     }, indent=2)
+
+
+_XML_FORBIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def _xml_text(text: str) -> str:
+    """Drop characters that XML 1.0 does not allow, such as the ESC that starts ANSI color codes."""
+    return _XML_FORBIDDEN.sub("", text)
+
+
+def render_junit_report(results: list[CheckResult], timings_ms: list[float]) -> str:
+    """Render checks as JUnit XML: warnings are skipped test cases and failures are failures."""
+    username = getpass.getuser()
+    counts = Counter(result.status for result in results)
+    totals = {
+        "tests": str(len(results)),
+        "failures": str(counts[Status.FAIL]),
+        "errors": "0",
+        "skipped": str(counts[Status.WARN]),
+        "time": f"{sum(timings_ms) / 1000:.3f}",
+    }
+    root = ET.Element("testsuites", {"name": "win-dev-doctor", **totals})
+    suite = ET.SubElement(root, "testsuite", {"name": "win-dev-doctor", **totals})
+    for result, ms in zip(results, timings_ms, strict=True):
+        case = ET.SubElement(suite, "testcase", {
+            "classname": _xml_text(f"win-dev-doctor.{result.category}"),
+            "name": _xml_text(result.check_id),
+            "time": f"{ms / 1000:.3f}",
+        })
+        if result.status not in (Status.WARN, Status.FAIL):
+            continue
+        message = _xml_text(redact_text(result.summary, username))
+        if result.status == Status.FAIL:
+            outcome = ET.SubElement(case, "failure", {"message": message, "type": "fail"})
+        else:
+            outcome = ET.SubElement(case, "skipped", {"message": message})
+        lines = [*result.details, *([f"Fix: {result.fix_hint}"] if result.fix_hint else [])]
+        if lines:
+            outcome.text = _xml_text(redact_text("\n".join(lines), username))
+    return ET.tostring(root, encoding="unicode", xml_declaration=True)
 
 
 def render_markdown_report(results: list[CheckResult], *, redact: bool = True) -> str:

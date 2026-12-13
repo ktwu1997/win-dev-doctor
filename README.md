@@ -122,6 +122,9 @@ For SARIF 2.1.0 warnings and failures, run `wdd check --format sarif > wdd.sarif
 For GitHub code scanning annotations, add `--sarif-location` with an existing
 repository-relative file that owns the check, such as its checked-in workflow.
 
+For CI test reports, run `wdd check --format junit > wdd-junit.xml`. Each check is
+a JUnit test case: warnings are reported as skipped and failures as failures.
+
 Save a report before and after an environment change, then compare the two:
 
 ```powershell
