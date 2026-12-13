@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import shutil
+import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -39,6 +40,7 @@ from win_dev_doctor.checks.ports import (
     list_named_processes,
     stop_named_processes,
 )
+from win_dev_doctor.command_output import decode_command_output
 from win_dev_doctor.docker_ports import DockerBinding, containers_for_port, list_docker_bindings
 from win_dev_doctor.fixer import apply_fixes, list_backups, restore_backup, rollback_last_fix
 from win_dev_doctor.mcp_setup import CLIENTS, configure_client, detect_installed_clients, registration_status
@@ -124,13 +126,91 @@ class CompletionShell(str, Enum):
     bash = "bash"
 
 
+def _powershell_profile(executable: str) -> Path | None:
+    try:
+        result = subprocess.run(
+            [
+                executable,
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $PROFILE.CurrentUserCurrentHost",
+            ],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    output = decode_command_output(result.stdout).strip()
+    if result.returncode != 0 or not output or not Path(output).is_absolute():
+        return None
+    return Path(output)
+
+
+def _install_completion(shell: CompletionShell, script: str, *, yes: bool) -> None:
+    if shell is CompletionShell.bash:
+        script_path = Path.home() / ".config" / "wdd" / "completion.bash"
+        line = "source ~/.config/wdd/completion.bash"
+        profile: Path | None = Path.home() / ".bashrc"
+    else:
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        if not local_app_data:
+            console.print("[red]LOCALAPPDATA is not set; nothing was changed.[/red]")
+            raise typer.Exit(code=1)
+        script_path = Path(local_app_data) / "wdd-completion.ps1"
+        line = ". (Join-Path $env:LOCALAPPDATA 'wdd-completion.ps1')"
+        profile = _powershell_profile(shell.value)
+        if profile is None:
+            console.print(f"[red]Could not read $PROFILE from `{shell.value}`; nothing was changed.[/red]")
+            raise typer.Exit(code=1)
+
+    existing = profile.read_text(encoding="utf-8-sig", errors="replace") if profile.is_file() else ""
+    if line in (item.strip() for item in existing.splitlines()):
+        script_path.parent.mkdir(parents=True, exist_ok=True)
+        script_path.write_text(script, encoding="utf-8", newline="\n")
+        console.print(f"[green]Completion is already set up in[/green] {escape(str(profile))}")
+        return
+
+    backup = profile.with_name(profile.name + ".bak")
+    console.print(f"Save the completion script to {escape(str(script_path))}")
+    console.print(f"Append to {escape(str(profile))}: {escape(line)}")
+    if profile.is_file():
+        console.print(f"[dim]A backup will be saved to {escape(str(backup))}[/dim]")
+    if not yes and not typer.confirm("Continue?", default=True):
+        console.print("Aborted.")
+        raise typer.Exit(code=0)
+
+    script_path.parent.mkdir(parents=True, exist_ok=True)
+    script_path.write_text(script, encoding="utf-8", newline="\n")
+    if profile.is_file():
+        shutil.copy2(profile, backup)
+    profile.parent.mkdir(parents=True, exist_ok=True)
+    separator = "\n" if existing and not existing.endswith("\n") else ""
+    with profile.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(f"{separator}{line}\n")
+    console.print("[bold green]Completion installed.[/bold green] Open a new shell to use it.")
+
+
 @app.command()
 def completion(
     shell: Annotated[CompletionShell, typer.Argument(help="Shell to generate completion for.")],
+    install: Annotated[
+        bool,
+        typer.Option("--install", help="Save the script and load it from ~/.bashrc or $PROFILE."),
+    ] = False,
+    yes: Annotated[
+        bool,
+        typer.Option("--yes", "-y", help="Skip confirmation prompt when using --install."),
+    ] = False,
 ) -> None:
     """Print shell completion for Windows PowerShell, PowerShell 7, or Git Bash."""
     template = "powershell" if shell is CompletionShell.pwsh else shell.value
-    typer.echo(get_completion_script(prog_name="wdd", complete_var="_WDD_COMPLETE", shell=template))
+    script = get_completion_script(prog_name="wdd", complete_var="_WDD_COMPLETE", shell=template)
+    if install:
+        _install_completion(shell, script, yes=yes)
+        return
+    typer.echo(script)
 
 
 def _timed_check(

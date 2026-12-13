@@ -418,6 +418,12 @@ source ~/.config/wdd/completion.bash
 
 Add the `source` line to `~/.bashrc` for future Git Bash sessions.
 
+To do both steps for you, run `wdd completion <shell> --install`. It saves the
+script to the same place, shows the line it will add to `~/.bashrc` or to the
+`$PROFILE.CurrentUserCurrentHost` that `powershell` / `pwsh` reports, asks
+before changing anything (`--yes` skips the prompt), backs up an existing
+profile to `<profile>.bak`, and does not add the line again if it is already there.
+
 ## Contributing Quickstart
 
 ```powershell
