@@ -39,6 +39,7 @@ from win_dev_doctor.checks.ports import (
     list_named_processes,
     stop_named_processes,
 )
+from win_dev_doctor.clipboard import ClipboardError, copy_to_clipboard
 from win_dev_doctor.docker_ports import DockerBinding, containers_for_port, list_docker_bindings
 from win_dev_doctor.fixer import apply_fixes, list_backups, restore_backup, rollback_last_fix
 from win_dev_doctor.mcp_setup import CLIENTS, configure_client, detect_installed_clients, registration_status
@@ -344,6 +345,10 @@ def check(
         bool,
         typer.Option("--markdown", help="Emit a compact Markdown report suitable for LLMs or issues."),
     ] = False,
+    clipboard: Annotated[
+        bool,
+        typer.Option("--clipboard", help="Copy the Markdown report to the clipboard instead of printing it."),
+    ] = False,
     parallel: Annotated[
         bool,
         typer.Option("--parallel", help="Run up to four checks concurrently; keep the same result order."),
@@ -386,6 +391,10 @@ def check(
     plain = plain or codecs.lookup(console.encoding).name != "utf-8"
 
     check_timeout = _resolve_check_timeout(timeout)
+
+    if clipboard and (json_out or format_mode != "table"):
+        raise typer.BadParameter("Cannot be combined with --json or --format.", param_hint="--clipboard")
+
     output = Console(color_system=None) if no_color or plain else console
     config = _project_settings()
     selected = only.split(",") if only else config.checks
@@ -424,11 +433,19 @@ def check(
             raise typer.Exit(code=1)
         return
 
-    if markdown:
+    if markdown or clipboard:
         lines = ["| Status | Check | Summary |", "|---|---|---|"]
         for res in results:
             lines.append(f"| {res.status.value.upper()} | {res.name} (`{res.check_id}`) | {res.summary} |")
-        typer.echo("\n".join(lines))
+        if clipboard:
+            try:
+                tool = copy_to_clipboard("\n".join(lines))
+            except ClipboardError as exc:
+                output.print(Text(str(exc), style="red"))
+                raise typer.Exit(code=1) from exc
+            output.print(f"[green]Copied Markdown report to clipboard ({tool}).[/green]")
+        else:
+            typer.echo("\n".join(lines))
         if strict and failed:
             raise typer.Exit(code=1)
         return
