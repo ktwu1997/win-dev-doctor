@@ -7,6 +7,7 @@ import html
 import json
 import platform
 import re
+import socket
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter
@@ -17,16 +18,55 @@ from urllib.parse import quote
 from win_dev_doctor import __version__
 from win_dev_doctor.models import CheckResult, Status
 
+_TOKEN_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{16,}"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"\b(?:Bearer|token)[=:\s]+[A-Za-z0-9._\-]{16,}"),
+)
+_USER_PLACEHOLDER = "<USER>"
+_HOST_PLACEHOLDER = "<HOST>"
+_TOKEN_PLACEHOLDER = "<TOKEN>"
+
 
 def redact_text(text: str, username: str) -> str:
     """Mask the local OS username in Windows and POSIX paths."""
-    if not username or len(username) < 2:
-        return text
-    return text.replace(f"\\{username}\\", "\\<USER>\\").replace(f"/{username}/", "/<USER>/")
+    return sanitize_text(text, username=username)
+
+
+def sanitize_text(text: str, *, username: str = "", hostname: str = "") -> str:
+    """Strip the local username, machine name and obvious credentials from `text`.
+
+    Order matters: the path rules run first so `C:\\Users\\jane\\proj` never leaves a
+    stray bare `jane` behind, then bare occurrences of the username are replaced.
+    """
+    if username and len(username) >= 2:
+        segments = r"[\\/]"
+        text = re.sub(
+            rf"(?i)([\\/]Users{segments}){re.escape(username)}(?={segments}|$)",
+            rf"\1{_USER_PLACEHOLDER}",
+            text,
+        )
+        text = text.replace(f"\\{username}\\", f"\\{_USER_PLACEHOLDER}\\")
+        text = text.replace(f"/{username}/", f"/{_USER_PLACEHOLDER}/")
+        text = re.sub(
+            rf"(?i)(?<![\w.-]){re.escape(username)}(?![\w.-])", _USER_PLACEHOLDER, text
+        )
+    if hostname and len(hostname) >= 2:
+        text = re.sub(
+            rf"(?i)(?<![\w.-]){re.escape(hostname)}(?![\w.-])", _HOST_PLACEHOLDER, text
+        )
+    for pattern in _TOKEN_PATTERNS:
+        text = pattern.sub(_TOKEN_PLACEHOLDER, text)
+    return text
 
 
 def _clean(text: str, username: str, *, redact: bool) -> str:
-    return redact_text(text, username) if redact else text
+    if not redact:
+        return text
+    return sanitize_text(text, username=username, hostname=socket.gethostname())
 
 
 def render_sarif_report(results: list[CheckResult], *, location: Path | None = None) -> str:

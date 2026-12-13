@@ -6,13 +6,14 @@ import json
 import os
 import re
 import shutil
-import subprocess
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv6Address, ip_address
 
 from win_dev_doctor.checks.ports import PortEntry
+from win_dev_doctor.proc_timeout import run_bounded
 
 _TCP_BINDING = re.compile(r"(.+):(\d+)(?:-(\d+))?->\d+(?:-\d+)?/tcp")
+DOCKER_CLI_TIMEOUT = 3.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,18 +25,17 @@ class DockerBinding:
 
 
 def _docker_output(executable: str, *arguments: str) -> str:
-    try:
-        proc = subprocess.run(
-            [executable, *arguments],
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=3,
-            check=True,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return proc.stdout.strip()
+    return _run_docker(executable, arguments)[0]
+
+
+def _run_docker(executable: str, arguments: tuple[str, ...]) -> tuple[str, bool]:
+    """Return (stdout, timed_out); a stopped Docker Desktop must cost one timeout, not two."""
+    result = run_bounded([executable, *arguments], timeout=DOCKER_CLI_TIMEOUT)
+    if result.timed_out:
+        return "", True
+    if result.returncode not in (0, None):
+        return "", False
+    return result.stdout.strip(), False
 
 
 def list_docker_bindings() -> list[DockerBinding]:
@@ -45,7 +45,12 @@ def list_docker_bindings() -> list[DockerBinding]:
 
     host = os.environ.get("DOCKER_HOST") if not os.environ.get("DOCKER_CONTEXT") else None
     if not host:
-        host = _docker_output(executable, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+        host, timed_out = _run_docker(
+            executable, ("context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+        )
+        if timed_out:
+            # The engine is asleep; asking `docker ps` would only burn a second timeout.
+            return []
     if not host.startswith(("unix://", "npipe:////./pipe/")):
         return []
 

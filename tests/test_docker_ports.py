@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from ipaddress import ip_address
 
 from typer.testing import CliRunner
@@ -11,6 +10,7 @@ from typer.testing import CliRunner
 from win_dev_doctor.checks.ports import PortEntry
 from win_dev_doctor.cli import app
 from win_dev_doctor.docker_ports import DockerBinding, containers_for_port, list_docker_bindings
+from win_dev_doctor.proc_timeout import BoundedResult
 
 
 def _entry(port, address="127.0.0.1"):
@@ -22,15 +22,15 @@ def test_reads_local_published_tcp_ports(monkeypatch) -> None:
     monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
     monkeypatch.setattr("win_dev_doctor.docker_ports.shutil.which", lambda program: "docker.exe")
 
-    def run(args, **options):
-        if args[1] == "context":
-            assert args == ["docker.exe", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]
-            return subprocess.CompletedProcess(args, 0, "npipe:////./pipe/docker_engine\n", "")
-        assert args == ["docker.exe", "ps", "--format", "{{json .}}"]
+    def run(cmd, *, timeout, encoding="utf-8"):
+        if cmd[1] == "context":
+            assert cmd == ["docker.exe", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]
+            return BoundedResult("npipe:////./pipe/docker_engine\n", "", 0)
+        assert cmd == ["docker.exe", "ps", "--format", "{{json .}}"]
         ports = "0.0.0.0:3000-3001->80-81/tcp, [::1]:4000->90/tcp, 999/udp, 0.0.0.0:3000->80/udp"
-        return subprocess.CompletedProcess(args, 0, json.dumps({"Names": "sample-web", "Ports": ports}), "")
+        return BoundedResult(json.dumps({"Names": "sample-web", "Ports": ports}), "", 0)
 
-    monkeypatch.setattr("win_dev_doctor.docker_ports.subprocess.run", run)
+    monkeypatch.setattr("win_dev_doctor.docker_ports.run_bounded", run)
     bindings = list_docker_bindings()
     assert containers_for_port(_entry(3001), bindings) == ["sample-web"]
     assert containers_for_port(_entry(3002), bindings) == []
@@ -46,7 +46,7 @@ def test_ignores_remote_context(monkeypatch) -> None:
     def fail(*args, **options):
         raise AssertionError("remote daemon must not be queried for local sockets")
 
-    monkeypatch.setattr("win_dev_doctor.docker_ports.subprocess.run", fail)
+    monkeypatch.setattr("win_dev_doctor.docker_ports.run_bounded", fail)
     assert list_docker_bindings() == []
 
 

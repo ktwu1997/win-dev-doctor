@@ -55,7 +55,21 @@ class WindowsTerminalCheck(BaseCheck):
             )
 
         try:
-            json.loads(settings_path.read_text(encoding="utf-8"))
+            text = settings_path.read_text(encoding="utf-8-sig")
+        except UnicodeDecodeError:
+            # Notepad and older Terminal builds save settings.json as UTF-16 LE with a BOM.
+            try:
+                text = settings_path.read_text(encoding="utf-16")
+            except (OSError, UnicodeDecodeError) as exc:
+                return CheckResult(
+                    self.id,
+                    self.name,
+                    self.category,
+                    Status.FAIL,
+                    f"Cannot read Windows Terminal settings.json at {settings_path}: {exc}",
+                )
+        try:
+            json.loads(text)
         except json.JSONDecodeError as exc:
             return CheckResult(
                 self.id,

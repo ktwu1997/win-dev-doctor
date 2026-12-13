@@ -19,6 +19,27 @@ from win_dev_doctor.path_norm import path_key
 
 BACKUP_DIR = Path.home() / ".win-dev-doctor" / "backups"
 
+# Registry value types; same numbers as winreg.REG_SZ / winreg.REG_EXPAND_SZ, repeated here
+# because winreg only exists on Windows while the pure planning helpers are testable anywhere.
+REG_SZ = 1
+REG_EXPAND_SZ = 2
+
+# `%NAME%` references that Windows expands when it builds the logon environment block.
+_VAR_TOKEN = re.compile(r"%[^%]+%")
+
+
+def has_variables(value: str) -> bool:
+    """True when a PATH string still carries unexpanded `%NAME%` references."""
+    return bool(_VAR_TOKEN.search(value or ""))
+
+
+def registry_type_for(value: str, reg_type: int | None) -> int:
+    """Pick the value type the text needs: `%VARS%` only expand when stored as REG_EXPAND_SZ."""
+    if has_variables(value):
+        return REG_EXPAND_SZ
+    return REG_EXPAND_SZ if reg_type is None else int(reg_type)
+
+
 
 @dataclass(slots=True)
 class PathFixPlan:
@@ -26,10 +47,22 @@ class PathFixPlan:
     raw_after: str
     removed_missing: list[str] = field(default_factory=list)
     removed_duplicates: list[str] = field(default_factory=list)
+    kept_unresolved: list[str] = field(default_factory=list)
+    reg_type_before: int | None = None
+    reg_type_after: int | None = None
+
+    @property
+    def type_change(self) -> bool:
+        """True when the PATH has to be re-stored under a different registry value type."""
+        return (
+            self.reg_type_before is not None
+            and self.reg_type_after is not None
+            and self.reg_type_after != self.reg_type_before
+        )
 
     @property
     def has_changes(self) -> bool:
-        return bool(self.removed_missing or self.removed_duplicates)
+        return bool(self.removed_missing or self.removed_duplicates or self.type_change)
 
 
 @dataclass(slots=True)
@@ -65,20 +98,30 @@ class FixSummary:
 
 
 def clean_path_entries(raw_path: str) -> PathFixPlan:
-    """Drop missing folders and case-insensitive duplicates from a PATH string."""
+    """Drop missing folders and case-insensitive duplicates, keeping `%VARIABLES%` verbatim."""
     entries = [p.strip().strip('"') for p in raw_path.split(os.pathsep) if p.strip().strip('"')]
     kept: list[str] = []
     seen: set[str] = set()
     removed_missing: list[str] = []
     removed_duplicates: list[str] = []
+    kept_unresolved: list[str] = []
 
     for entry in entries:
-        expanded = os.path.expandvars(entry)
+        expanded = os.path.expandvars(
+            re.sub(r"%([^%]+)%", lambda m: os.environ.get(m.group(1), m.group(0)), entry)
+        )
         key = path_key(entry)
         if key in seen:
             removed_duplicates.append(entry)
             continue
         seen.add(key)
+        if has_variables(expanded):
+            # A variable this process cannot resolve (it is still in the registry text, or
+            # it is only defined for the logon session). Windows expands it at logon, so the
+            # folder cannot be judged missing here: keep the raw entry and say why.
+            kept_unresolved.append(entry)
+            kept.append(entry)
+            continue
         if not Path(expanded).exists():
             removed_missing.append(entry)
             continue
@@ -89,6 +132,7 @@ def clean_path_entries(raw_path: str) -> PathFixPlan:
         raw_after=os.pathsep.join(kept),
         removed_missing=removed_missing,
         removed_duplicates=removed_duplicates,
+        kept_unresolved=kept_unresolved,
     )
 
 
@@ -103,21 +147,32 @@ def read_user_path() -> tuple[str, int] | None:
             value, reg_type = winreg.QueryValueEx(key, "Path")
             return str(value), int(reg_type)
     except FileNotFoundError:
-        return "", winreg.REG_EXPAND_SZ
+        return "", REG_EXPAND_SZ
     except OSError:
         return None
 
 
 def write_user_path(value: str, reg_type: int | None = None) -> None:
-    """Persist HKCU\\Environment\\Path and notify Explorer of the environment change."""
+    """Persist HKCU\\Environment\\Path, keeping `%VARIABLES%` expandable, and notify Explorer."""
     if sys.platform != "win32":
         raise RuntimeError("User PATH registry editing is only supported on Windows.")
     import ctypes
     import winreg
 
-    target_type = winreg.REG_EXPAND_SZ if reg_type is None else reg_type
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as key:
+    # Keep the declared type when the text needs nothing else (a REG_SZ PATH stays REG_SZ),
+    # but never store `%USERPROFILE%`-style text as REG_SZ: Windows would hand the literal
+    # string to processes instead of expanding it.
+    target_type = registry_type_for(value, reg_type)
+    with winreg.OpenKey(
+        winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE | winreg.KEY_READ
+    ) as key:
         winreg.SetValueEx(key, "Path", 0, target_type, value)
+        stored_value, stored_type = winreg.QueryValueEx(key, "Path")
+        if str(stored_value) != value or int(stored_type) != target_type:
+            raise RuntimeError(
+                f"HKCU\\Environment\\Path did not round-trip: wanted type {target_type}, "
+                f"got {int(stored_type)} for {stored_value!r}"
+            )
 
     hwnd_broadcast = 0xFFFF
     wm_settingchange = 0x001A
@@ -291,6 +346,8 @@ def apply_fixes(
         if current is not None:
             raw_path, reg_type = current
             path_plan = clean_path_entries(raw_path)
+            path_plan.reg_type_before = reg_type
+            path_plan.reg_type_after = registry_type_for(path_plan.raw_after, reg_type)
 
     git_plan = plan_git_fixes() if fix_git else None
     wsl_plan = plan_wslconfig_fixes() if fix_wslconfig else None

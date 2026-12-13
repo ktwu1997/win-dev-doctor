@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import unicodedata
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -55,10 +56,20 @@ class NamedProcess:
     created: float
 
 
+def _fold_name(name: str) -> str:
+    """Case- and form-insensitive key: `café.exe` typed as NFC or NFD matches the process."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _exe_key(name: str, *, windows: bool) -> str:
+    folded = _fold_name(name)
+    return folded.removesuffix(".exe") if windows else folded
+
+
 def list_named_processes(name: str) -> list[NamedProcess]:
     """Take a snapshot of processes with an exact executable name."""
     windows = sys.platform == "win32"
-    wanted = name.casefold().removesuffix(".exe") if windows else name
+    wanted = _exe_key(name, windows=windows)
     matches = []
     for process in psutil.process_iter(["name", "create_time"]):
         if process.pid <= 4 or process.pid == os.getpid():
@@ -67,7 +78,7 @@ def list_named_processes(name: str) -> list[NamedProcess]:
         actual, created = info.get("name"), info.get("create_time")
         if not actual or created is None:
             continue
-        candidate = actual.casefold().removesuffix(".exe") if windows else actual
+        candidate = _exe_key(actual, windows=windows)
         if candidate == wanted:
             matches.append(NamedProcess(process.pid, actual, created))
     return sorted(matches, key=lambda item: item.pid)
@@ -131,10 +142,10 @@ def _describe_pid(pid: int) -> tuple[str, str, str, str]:
             exe = ""
         try:
             arguments = proc.cmdline()
-        except (psutil.AccessDenied, psutil.NoSuchProcess, OSError):
+        except (psutil.AccessDenied, psutil.NoSuchProcess, OSError, UnicodeError):
             arguments = []
         return (name, exe, " ".join(arguments), _command_preview(arguments))
-    except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+    except (psutil.NoSuchProcess, psutil.AccessDenied, OSError, UnicodeError):
         return ("<unknown>", "", "", "")
 
 

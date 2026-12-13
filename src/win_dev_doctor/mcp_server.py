@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import sys
 from collections.abc import Callable
@@ -258,7 +259,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
 
 
 def _text_result(payload: Any, *, is_error: bool = False) -> dict[str, Any]:
-    text = payload if isinstance(payload, str) else json.dumps(payload, indent=2)
+    text = payload if isinstance(payload, str) else json.dumps(payload, indent=2, ensure_ascii=False)
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
 
@@ -631,7 +632,45 @@ def serve_stdio(stdin: TextIO | None = None, stdout: TextIO | None = None) -> No
             send(response)
 
 
-def serve_http(host: str = "127.0.0.1", port: int = 8765) -> None:
+LOOPBACK_HOST = "127.0.0.1"
+
+# Addresses that expose the listener to every interface rather than one.
+_WILDCARD_HOSTS = frozenset({"0.0.0.0", "::", "*", "0:0:0:0:0:0:0:0"})
+
+
+def is_loopback_host(host: str) -> bool:
+    """Return True when ``host`` binds only to this machine's loopback interface."""
+    value = (host or "").strip().lower()
+    if not value:
+        return False
+    if value in {"localhost", "loopback"}:
+        return True
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return address.is_loopback
+
+
+def exposure_warning(host: str, port: int) -> str | None:
+    """Return a warning for a listener reachable off-device, or None for loopback."""
+    if is_loopback_host(host):
+        return None
+    value = (host or "").strip().lower()
+    if value in _WILDCARD_HOSTS:
+        return (
+            f"Binding the MCP server to {value} accepts connections from anything that can reach this "
+            f"machine, and every tool call runs local commands with your privileges. Use "
+            f"--host {LOOPBACK_HOST} unless a firewall or an authenticating proxy is in front of "
+            f"http://{value}:{port}/mcp."
+        )
+    return (
+        f"Binding the MCP server to {host} makes it reachable from other machines on this network, "
+        f"not just this one. Use --host {LOOPBACK_HOST} unless that exposure is intended."
+    )
+
+
+def serve_http(host: str = LOOPBACK_HOST, port: int = 8765) -> None:
     """Run a lightweight Streamable HTTP / JSON-RPC MCP server on localhost."""
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 

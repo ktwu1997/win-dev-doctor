@@ -7,6 +7,8 @@ import sys
 from difflib import unified_diff
 from pathlib import Path
 
+from win_dev_doctor.tool_lookup import split_path_entries
+
 
 def collect_path_snapshot() -> dict[str, list[str]]:
     if sys.platform != "win32":
@@ -29,7 +31,8 @@ def collect_path_snapshot() -> dict[str, list[str]]:
             raw = ""
         if not isinstance(raw, str):
             raise ValueError(f"The {scope} PATH registry value is not a string.")
-        snapshot[scope] = [entry for part in raw.split(";") if (entry := part.strip().strip('"'))]
+        # Registry PATH values are semicolon-separated on Windows regardless of os.pathsep.
+        snapshot[scope] = split_path_entries(raw, ";")
     return snapshot
 
 

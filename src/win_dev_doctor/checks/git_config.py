@@ -6,6 +6,7 @@ import shutil
 import subprocess
 
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
+from win_dev_doctor.user_paths import git_environment
 
 
 def _git_config_get(key: str, type_: str | None = None) -> str | None:
@@ -19,6 +20,7 @@ def _git_config_get(key: str, type_: str | None = None) -> str | None:
             text=True,
             timeout=3,
             check=False,
+            env=git_environment(),
         )
         if proc.returncode == 0:
             return proc.stdout.strip()

@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
+from win_dev_doctor.user_paths import find_user_path
 
 _KEY_NAMES = ("id_ed25519", "id_rsa")
 
@@ -26,7 +27,8 @@ _SERVICE_HINT = (
 
 
 def _ssh_dir() -> Path:
-    return Path.home() / ".ssh"
+    """Find ~/.ssh even when the profile or Documents folder is redirected."""
+    return find_user_path(".ssh")
 
 
 def _agent_exit_code(executable: str) -> int | None:

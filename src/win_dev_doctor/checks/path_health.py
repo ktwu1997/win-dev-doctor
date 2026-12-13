@@ -9,6 +9,7 @@ from pathlib import Path
 
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
 from win_dev_doctor.path_norm import PathKey, path_key
+from win_dev_doctor.tool_lookup import split_path_entries
 
 WATCHED_BINARIES = (
     "python.exe",
@@ -37,7 +38,7 @@ def inspect_path(path_env: str | None = None) -> PathReport:
     """Inspect PATH entries for missing dirs, duplicates, and shadowed executables."""
     raw = os.environ.get("PATH", "") if path_env is None else path_env
     sep = os.pathsep
-    entries = [p.strip().strip('"') for p in raw.split(sep) if p.strip().strip('"')]
+    entries = split_path_entries(raw, sep)
 
     seen: set[PathKey] = set()
     missing: list[str] = []

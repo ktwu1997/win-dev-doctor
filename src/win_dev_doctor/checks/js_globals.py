@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from win_dev_doctor.models import BaseCheck, CheckResult, Status
+from win_dev_doctor.tool_lookup import split_path_entries
 
 _COMMANDS = (
     ("npm", "prefix", "-g"),
@@ -65,8 +66,9 @@ class JSGlobalsCheck(BaseCheck):
         if sys.platform != "win32":
             return result(Status.INFO, "Skipped (Windows-only)")
 
-        paths = os.environ.get("PATH", "").split(";")
-        path_keys = {_path_key(entry) for entry in paths if entry.strip().strip('"')}
+        # Windows PATH text is always semicolon-separated, even when this code runs on POSIX CI.
+        paths = split_path_entries(os.environ.get("PATH", ""), ";")
+        path_keys = {_path_key(entry) for entry in paths}
         known: list[str] = []
         missing: list[str] = []
         unavailable: list[str] = []
